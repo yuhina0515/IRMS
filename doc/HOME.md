@@ -21,6 +21,7 @@ description: IRMS 專案導覽首頁(Obsidian 起始頁)
 | [[ROADMAP\|📍 架構與代碼計畫]] | 架構決策 (D1–D6) 與 Phase 0–5 開發路線圖 |
 
 ## ⚠ 目前狀態速記
+- 2026-11-29:原生版介面資訊架構重整、標誌 A2、日夜跟隨系統(分支 `feat/native-ia`,僅模擬畫面驗證,未推送)。[[log_20261129_native_ia_redesign]]
 - **2026-11-29 發布原生 v1.3.0-beta.16 與韌體 v1.0.1-beta.4** · [[log_20261129_native_beta16_release]]: 跺腳暴衝修正與新 3D 視圖上線;2D 超框修正待下一版。
 - 2026-11-29:跺腳讀值暴衝已在韌體修正(IRMS-Firmware #3,已合併未發版)。[[log_20261129_firmware_impact_rejection]]
 - 2026-11-29:原生版 3D 姿態改為 CPU 算繪(仿 v2),側向預設不顯示;僅模擬驗證。[[log_20261129_native_leg3d_render]]
