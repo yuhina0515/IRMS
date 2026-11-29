@@ -213,99 +213,212 @@ export component HistoryView inherits VerticalLayout {
     }
 }
 
-export component ToolsView inherits VerticalLayout {
+component StepMark inherits Text {
+    in property <int> index;
+    in property <int> current;
+    in property <string> name;
+    property <string> number: root.index == 0 ? "①" : root.index == 1 ? "②" : "③";
+    text: (root.current > root.index ? "✔ " : root.number + " ") + root.name;
+    font-size: 13px;
+    font-weight: root.current == root.index ? 700 : 500;
+    color: root.current == root.index ? Theme.accent : root.current > root.index ? Theme.good : Theme.dim;
+}
+
+// Personal angle range: the measurement on the left, the stored records on the right.
+component RangeTool inherits HorizontalLayout {
+    in property <bool> compact: false;
+    property <bool> measurable: App.conn == 2 && App.valid-angle;
     spacing: 14px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: root.compact ? 6px : 10px;
+        Rectangle {
+            vertical-stretch: 0;
+            background: Theme.raised; border-radius: min(Theme.radius, 12px);
+            HorizontalLayout {
+                padding-left: 14px; padding-right: 14px; padding-top: 2px; padding-bottom: 2px; spacing: 14px;
+                Text { text: root.measurable ? App.angle-text : "—"; font-size: root.compact ? 34px : 44px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                Text { text: root.measurable ? "目前膝關節角度" : "尚無即時膝角(請先連線裝置)"; font-size: 14px; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                if App.range-peak >= 0 && App.range-step < 2: VerticalLayout { alignment: center; Chip { text: "本次最大 " + App.range-peak + "°"; tone: Theme.ink; } }
+            }
+        }
+        if App.session-locked: Notice { text: "療程進行中無法量測或變更角度範圍,請先結束療程。"; kind: 3; }
+        if !App.session-locked: HorizontalLayout {
+            spacing: 8px; alignment: start;
+            StepMark { index: 0; current: App.range-step; name: "舒適角度"; }
+            Text { text: "→"; font-size: 13px; color: Theme.dim; }
+            StepMark { index: 1; current: App.range-step; name: "極限範圍"; }
+            Text { text: "→"; font-size: 13px; color: Theme.dim; }
+            StepMark { index: 2; current: App.range-step; name: "確認儲存"; }
+        }
+        if !App.session-locked && App.range-step == 0: Text { text: "步驟 1:慢慢彎曲膝蓋。開始感到疼痛或拉筋的感覺時,停住並按下「記錄舒適角度」。"; font-size: 14px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+        if !App.session-locked && App.range-step == 1: Text { text: "已記錄舒適角度 " + App.range-edit-comfort + "°。步驟 2(選填):在安全的前提下繼續慢慢彎,到「很痛但還能到達」的角度時按「記錄極限範圍」。不想設定可以略過。"; font-size: 14px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+        if !App.session-locked && App.range-step == 2: VerticalLayout {
+            spacing: root.compact ? 4px : 8px;
+            vertical-stretch: 0;
+            alignment: start;
+            Text { text: "步驟 3:確認數值後儲存。之後的療程會以這筆紀錄提示舒適角度與極限範圍。"; font-size: 14px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout { spacing: 2px; alignment: start; Text { text: "舒適角度 (°)"; font-size: 13px; color: Theme.dim; } Field { height: root.compact ? 34px : 40px; text <=> App.range-edit-comfort; } }
+                VerticalLayout { spacing: 2px; alignment: start; Text { text: "極限範圍 (°,選填)"; font-size: 13px; color: Theme.dim; } Field { height: root.compact ? 34px : 40px; placeholder: "未設定"; text <=> App.range-edit-limit; } }
+            }
+            VerticalLayout { spacing: 2px; alignment: start; Text { text: "備註"; font-size: 13px; color: Theme.dim; } Field { height: root.compact ? 34px : 40px; placeholder: "例如:術後第 3 週、早上量"; text <=> App.range-edit-note; } }
+        }
+        if App.range-error != "": Notice { text: App.range-error; kind: 2; }
+        if App.range-notice != "": Notice { text: App.range-notice; kind: 1; }
+        if !App.session-locked: HorizontalLayout {
+            spacing: 10px;
+            if App.range-step > 0: Btn { text: "重來"; quiet: true; destructive: true; clicked => { App.range-restart(); } }
+            Rectangle { horizontal-stretch: 1; }
+            if App.range-step == 0: Btn { text: "記錄舒適角度"; primary: true; enabled: root.measurable; clicked => { App.range-notice = ""; App.range-record-comfort(); } }
+            if App.range-step == 1: Btn { text: "略過"; clicked => { App.range-skip-limit(); } }
+            if App.range-step == 1: Btn { text: "記錄極限範圍"; primary: true; enabled: root.measurable; clicked => { App.range-record-limit(); } }
+            if App.range-step == 2: Btn { text: "儲存紀錄"; primary: true; clicked => { App.range-save(); } }
+        }
+        Rectangle { vertical-stretch: 1; }
+        Notice { text: "舒適角度:在此之內不痛或只有輕微疼痛。極限範圍:很痛但還能到達的角度(選填)。每個人都不一樣,所以沒有預設值。"; kind: 0; font-size: 12px; }
+    }
+    Rectangle { width: 1px; background: Theme.border; }
+    VerticalLayout {
+        width: 40%;
+        spacing: 4px;
+        HorizontalLayout {
+            Text { text: "量測紀錄"; font-size: 15px; font-weight: 700; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
+            if App.range-total > 0: Chip { text: "共 " + App.range-total + " 筆"; tone: Theme.ink; }
+        }
+        if App.range-total == 0: Text { text: "還沒有紀錄。療程中不會有任何角度提示,直到你完成第一次量測。"; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
+        for r in App.range-rows: HorizontalLayout {
+            height: root.compact ? 48px : 54px;
+            spacing: 6px;
+            VerticalLayout {
+                horizontal-stretch: 1; alignment: center;
+                Text { text: r.text; font-size: 13px; color: r.current ? Theme.ink : Theme.dim; wrap: word-wrap; overflow: elide; height: min(self.preferred-height, 36px); }
+                if r.current: Text { text: "✔ 目前生效"; font-size: 12px; font-weight: 700; color: Theme.good; }
+            }
+            VerticalLayout { alignment: center; Btn { text: "刪除"; min-height: 28px; quiet: true; destructive: true; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-range(r.id); } } }
+        }
+        if App.range-total > App.range-rows.length: Text { text: "共 " + App.range-total + " 筆,顯示最近 " + App.range-rows.length + " 筆。"; font-size: 12px; color: Theme.dim; }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component MobilityTool inherits VerticalLayout {
+    spacing: 12px;
+    alignment: start;
+    if App.conn != 2: Notice { text: "校準需要即時感測器數值,請先連線裝置。"; kind: 3; }
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1; alignment: center;
+            Text { text: "活動度"; font-size: 16px; font-weight: 700; color: Theme.ink; }
+            Text { text: App.mobility-latest; font-size: 13px; color: Theme.dim; wrap: word-wrap; }
+        }
+        VerticalLayout { alignment: center; Btn { text: "量測活動度"; primary: true; enabled: !App.session-locked && App.conn == 2; clicked => { App.wizard-open = true; App.wizard-set-preset(1); } } }
+    }
+    Rectangle { height: 1px; background: Theme.border; }
+    for line[i] in App.mobility-history: Text { visible: i < 5; height: i < 5 ? 22px : 0px; text: line; font-size: 13px; color: Theme.ink; }
+}
+
+component ShareTool inherits VerticalLayout {
+    spacing: 10px;
+    Rectangle {
+        vertical-stretch: 0;
+        background: Theme.raised; border-radius: min(Theme.radius, 12px);
+        HorizontalLayout {
+            padding: 10px; spacing: 12px;
+            Text { text: "把這台裝置的即時狀態分享給其他 IRMS(只有數值與狀態,沒有動作名稱或姓名)。分享需要先在「設定 → 資料與隱私」開啟遙測。"; font-size: 13px; color: Theme.ink; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
+            VerticalLayout { alignment: center; Chip { text: App.telemetry-on ? "✔ 遙測已開啟" : "! 遙測未開啟"; tone: App.telemetry-on ? Theme.good : Theme.warn; } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 14px;
+        vertical-stretch: 1;
+        // Host
+        VerticalLayout {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            spacing: 8px;
+            HorizontalLayout {
+                Text { text: "分享這台裝置"; font-size: 15px; font-weight: 700; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
+                Chip {
+                    text: App.share-host-status == 1 ? "啟動中" : App.share-host-status == 2 ? "● 分享中" : App.share-host-status == 3 ? "已結束" : "待機";
+                    tone: App.share-host-status == 2 ? Theme.good : Theme.ink;
+                }
+            }
+            if App.share-host-status == 2: Rectangle {
+                height: 52px; background: Theme.raised; border-radius: min(Theme.radius, 12px);
+                Text { text: "分享碼 " + App.share-code; font-size: 24px; font-weight: 700; color: Theme.accent; horizontal-alignment: center; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                alignment: start;
+                if App.share-host-status != 2: Btn { text: "開始分享"; primary: true; enabled: App.share-host-status != 1; clicked => { App.share-start(); } }
+                if App.share-host-status == 2: Btn { text: "停止分享"; clicked => { App.share-stop(); } }
+            }
+            if App.share-host-note != "": Notice { text: App.share-host-note; kind: 3; }
+            Rectangle {
+                vertical-stretch: 1; min-height: 0px; clip: true;
+                VerticalLayout {
+                    alignment: start; spacing: 2px;
+                    for v in App.share-viewers: HorizontalLayout {
+                        spacing: 10px;
+                        Text { text: "觀看者 · " + v.name; font-size: 14px; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        Btn { text: "移出"; min-height: 30px; quiet: true; destructive: true; clicked => { App.share-kick(v.id); } }
+                    }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.border; }
+        // Viewer
+        VerticalLayout {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            spacing: 8px;
+            HorizontalLayout {
+                Text { text: "觀看別人的分享"; font-size: 15px; font-weight: 700; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
+                Chip {
+                    text: App.share-viewer-status == 1 ? "加入中" : App.share-viewer-status == 2 ? "● 觀看中" : App.share-viewer-status == 3 ? "已結束" : "待機";
+                    tone: App.share-viewer-status == 2 ? Theme.good : Theme.ink;
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                code := Field { horizontal-stretch: 1; placeholder: "分享碼(例如 AB12-CD34)"; }
+                if App.share-viewer-status != 2: Btn { text: "加入"; ink: Theme.accent; outline: 2px; enabled: App.share-viewer-status != 1; clicked => { App.share-join(code.text); } }
+                if App.share-viewer-status == 2: Btn { text: "離開"; clicked => { App.share-leave(); } }
+            }
+            if App.share-viewer-note != "": Notice { text: App.share-viewer-note; kind: 3; }
+            if App.share-viewer-status == 2: Rectangle {
+                background: Theme.raised; border-radius: min(Theme.radius, 12px); vertical-stretch: 0;
+                VerticalLayout {
+                    padding: 12px;
+                    Text { text: App.share-viewer-text == "" ? "等待主機傳來第一筆資料…" : App.share-viewer-text; font-size: 14px; color: Theme.ink; wrap: word-wrap; }
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+}
+
+export component ToolsView inherits VerticalLayout {
+    in property <bool> compact: false;
+    spacing: root.compact ? 10px : 14px;
     in-out property <int> tab <=> App.tools-tab;
     PageHead { title: "工具"; sub: "內建模組的操作頁面;模組清單在「設定 → 模組」。"; }
     Card {
         vertical-stretch: 1;
         VerticalLayout {
-            padding: 10px; spacing: 8px;
+            padding: root.compact ? 10px : 14px; spacing: 8px;
             HorizontalLayout {
                 spacing: 6px; alignment: start;
-                Btn { text: "角度範圍測量"; min-height: 36px; active: root.tab == 0; clicked => { root.tab = 0; } }
-                Btn { text: "即時分享"; min-height: 36px; active: root.tab == 1; clicked => { root.tab = 1; } }
+                Btn { text: "角度範圍測量"; min-height: 34px; active: root.tab == 0; clicked => { root.tab = 0; } }
+                Btn { text: "活動度量測"; min-height: 34px; active: root.tab == 2; clicked => { root.tab = 2; } }
+                Btn { text: "即時分享"; min-height: 34px; active: root.tab == 1; clicked => { root.tab = 1; } }
             }
             Rectangle { height: 1px; background: Theme.border; }
-            if root.tab == 0: VerticalLayout {
-                spacing: 6px; alignment: start; padding-left: 8px;
-                Text { text: "舒適角度:在此之內不痛或只有輕微疼痛。極限範圍:很痛但還能到達的角度(選填)。每個人都不一樣,所以沒有預設值。"; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
-                HorizontalLayout {
-                    spacing: 14px; alignment: start;
-                    Text { text: (App.conn == 2 && App.valid-angle) ? App.angle-text : "—"; font-size: 34px; font-weight: 700; color: Theme.ink; }
-                    Text { text: (App.conn == 2 && App.valid-angle) ? "目前膝關節角度" : "尚無即時膝角(請先連線裝置)"; font-size: 14px; color: Theme.dim; vertical-alignment: center; }
-                    if App.range-peak >= 0 && App.range-step < 2: Text { text: "本次最大 " + App.range-peak + "°"; font-size: 14px; color: Theme.dim; vertical-alignment: center; }
-                }
-                if App.session-locked: Text { text: "療程進行中無法量測或變更角度範圍,請先結束療程。"; font-size: 14px; color: Theme.warn; wrap: word-wrap; }
-                if !App.session-locked && App.range-step == 0: VerticalLayout {
-                    spacing: 10px;
-                    Text { text: "步驟 1:慢慢彎曲膝蓋。開始感到疼痛或拉筋的感覺時,停住並按下「記錄舒適角度」。"; font-size: 14px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
-                    HorizontalLayout { alignment: start; Btn { text: "記錄舒適角度"; primary: true; enabled: (App.conn == 2 && App.valid-angle); clicked => { App.range-notice = ""; App.range-record-comfort(); } } }
-                }
-                if !App.session-locked && App.range-step == 1: VerticalLayout {
-                    spacing: 10px;
-                    Text { text: "已記錄舒適角度 " + App.range-edit-comfort + "°。步驟 2(選填):在安全的前提下繼續慢慢彎,到「很痛但還能到達」的角度時按「記錄極限範圍」。不想設定可以略過。"; font-size: 14px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: 10px; alignment: start;
-                        Btn { text: "記錄極限範圍"; primary: true; enabled: (App.conn == 2 && App.valid-angle); clicked => { App.range-record-limit(); } }
-                        Btn { text: "略過"; clicked => { App.range-skip-limit(); } }
-                        Btn { text: "重來"; quiet: true; ink: Theme.danger; clicked => { App.range-restart(); } }
-                    }
-                }
-                if !App.session-locked && App.range-step == 2: VerticalLayout {
-                    spacing: 10px;
-                    Text { text: "步驟 3:確認數值後儲存。之後的療程會以這筆紀錄提示舒適角度與極限範圍。"; font-size: 14px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: 10px; alignment: start;
-                        VerticalLayout { spacing: 4px; Text { text: "舒適角度 (°)"; font-size: 13px; color: Theme.dim; } Field { width: 110px; text <=> App.range-edit-comfort; } }
-                        VerticalLayout { spacing: 4px; Text { text: "極限範圍 (°,選填)"; font-size: 13px; color: Theme.dim; } Field { width: 130px; placeholder: "未設定"; text <=> App.range-edit-limit; } }
-                        VerticalLayout { spacing: 4px; Text { text: "備註"; font-size: 13px; color: Theme.dim; } Field { width: 260px; placeholder: "例如:術後第 3 週、早上量"; text <=> App.range-edit-note; } }
-                        VerticalLayout { alignment: end; Btn { text: "儲存紀錄"; primary: true; clicked => { App.range-save(); } } }
-                        VerticalLayout { alignment: end; Btn { text: "重來"; quiet: true; ink: Theme.danger; clicked => { App.range-restart(); } } }
-                    }
-                }
-                if App.range-error != "": Text { text: App.range-error; font-size: 14px; color: Theme.warn; wrap: word-wrap; }
-                if App.range-notice != "": Text { text: App.range-notice; font-size: 14px; color: Theme.good; wrap: word-wrap; }
-                Text { text: "量測紀錄"; font-size: 14px; font-weight: 700; color: Theme.ink; }
-                if App.range-total == 0: Text { text: "還沒有紀錄。療程中不會有任何角度提示,直到你完成第一次量測。"; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
-                if App.range-total > 0: VerticalLayout {
-                    spacing: 0px;
-                    for r in App.range-rows: HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: r.text + (r.current ? " · 目前生效" : ""); font-size: 14px; color: r.current ? Theme.ink : Theme.dim; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
-                        Btn { text: "刪除"; min-height: 24px; quiet: true; ink: Theme.danger; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-range(r.id); } }
-                    }
-                }
-                if App.range-total > App.range-rows.length: Text { text: "共 " + App.range-total + " 筆,顯示最近 " + App.range-rows.length + " 筆。"; font-size: 13px; color: Theme.dim; }
-            }
-            if root.tab == 1: VerticalLayout {
-                spacing: 12px; alignment: start; padding-left: 8px;
-                Text { text: "即時分享"; font-size: 17px; font-weight: 700; color: Theme.ink; }
-                Text { text: "把這台裝置的即時狀態分享給其他 IRMS(只有數值與狀態,沒有動作名稱或姓名)。分享需要先在「設定 → 資料與隱私」開啟遙測。"; font-size: 13px; color: Theme.dim; wrap: word-wrap; }
-                HorizontalLayout {
-                    spacing: 10px; alignment: start;
-                    if App.share-host-status != 2: Btn { text: "開始分享"; primary: true; enabled: App.share-host-status != 1; clicked => { App.share-start(); } }
-                    if App.share-host-status == 2: Btn { text: "停止分享"; clicked => { App.share-stop(); } }
-                    if App.share-host-status == 2: Text { text: "分享碼 " + App.share-code; font-size: 26px; font-weight: 700; color: Theme.accent; vertical-alignment: center; }
-                }
-                if App.share-host-note != "": Text { text: App.share-host-note; font-size: 13px; color: Theme.warn; wrap: word-wrap; }
-                for v in App.share-viewers: HorizontalLayout {
-                    spacing: 10px; alignment: start;
-                    Text { text: "觀看者 · " + v.name; font-size: 14px; color: Theme.ink; vertical-alignment: center; }
-                    Btn { text: "移出"; min-height: 30px; quiet: true; ink: Theme.danger; clicked => { App.share-kick(v.id); } }
-                }
-                Rectangle { height: 1px; background: Theme.border; }
-                Text { text: "觀看別人的分享"; font-size: 15px; font-weight: 700; color: Theme.ink; }
-                HorizontalLayout {
-                    spacing: 10px; alignment: start;
-                    code := Field { width: 220px; placeholder: "分享碼(例如 AB12-CD34)"; }
-                    if App.share-viewer-status != 2: Btn { text: "加入"; primary: true; enabled: App.share-viewer-status != 1; clicked => { App.share-join(code.text); } }
-                    if App.share-viewer-status == 2: Btn { text: "離開"; clicked => { App.share-leave(); } }
-                }
-                if App.share-viewer-note != "": Text { text: App.share-viewer-note; font-size: 13px; color: Theme.warn; wrap: word-wrap; }
-                if App.share-viewer-status == 2: Text { text: App.share-viewer-text == "" ? "等待主機傳來第一筆資料…" : App.share-viewer-text; font-size: 14px; color: Theme.ink; wrap: word-wrap; }
-            }
-            Rectangle { vertical-stretch: 1; }
+            if root.tab == 0: RangeTool { compact: root.compact; vertical-stretch: 1; }
+            if root.tab == 1: ShareTool { vertical-stretch: 1; }
+            if root.tab == 2: MobilityTool { vertical-stretch: 1; }
         }
     }
 }
@@ -383,13 +496,7 @@ export component SettingsView inherits VerticalLayout {
                         for c in ["零位已捕捉", "大腿軸已建立", "小腿軸已建立", "側向方向已驗證"]: Chip { text: c; tone: App.calibrated ? Theme.good : Theme.dim; }
                     }
                     Text { text: "感測器不需要貼得很正:精靈會從「抬大腿」與「勾小腿」兩個動作算出各自的屈曲軸。"; font-size: 13px; color: Theme.dim; wrap: word-wrap; }
-                    Rectangle { height: 1px; background: Theme.border; }
-                    Setting {
-                        title: "活動度";
-                        sub: App.mobility-latest;
-                        VerticalLayout { alignment: center; Btn { text: "量測活動度"; enabled: !App.session-locked && App.conn == 2; clicked => { App.wizard-open = true; App.wizard-set-preset(1); } } }
-                    }
-                    for line[i] in App.mobility-history: Text { visible: i < 5; height: i < 5 ? 18px : 0px; text: line; font-size: 12px; color: Theme.dim; }
+                    Text { text: "關節活動度量測與紀錄在「工具 → 活動度量測」。"; font-size: 13px; color: Theme.dim; wrap: word-wrap; }
                     if App.conn != 2: Text { text: "校準需要即時感測器數值,請先連線裝置。"; font-size: 13px; color: Theme.warn; }
                 }
                 if root.tab == 2: VerticalLayout {
@@ -491,7 +598,7 @@ export component SettingsView inherits VerticalLayout {
                     Rectangle { height: 1px; background: Theme.border; }
                     BuiltinRow { title: "角度範圍測量"; sub: "位於「工具」分頁。"; }
                     BuiltinRow { title: "即時分享"; sub: "位於「工具」分頁;需要先開啟遙測。"; }
-                    BuiltinRow { title: "活動度量測"; sub: "位於「設定 → 校準」。"; }
+                    BuiltinRow { title: "活動度量測"; sub: "位於「工具」分頁。"; }
                     BuiltinRow { title: "療程分析"; sub: "療程回顧使用。"; }
                     BuiltinRow { title: "韌體更新"; sub: "位於「軟體與韌體」;Windows 上的 OTA 尚未在實機上看到完成。"; chip: "實驗性"; tone: Theme.warn; }
                     HorizontalLayout {
