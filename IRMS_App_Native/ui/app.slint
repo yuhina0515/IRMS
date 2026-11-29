@@ -139,6 +139,16 @@ component WearingCheck inherits Rectangle {
     }
 }
 
+// The navy strokes need a light plate to stay readable on the night palette.
+component LogoMark inherits Rectangle {
+    in property <length> size;
+    width: root.size;
+    height: root.size;
+    border-radius: 8px;
+    background: Theme.night ? #ffffff : transparent;
+    Image { width: 100%; height: 100%; source: @image-url("assets/logo.png"); }
+}
+
 export component MainWindow inherits Window {
     in property <string> release-version;
     private property <bool> about-open: false;
@@ -146,6 +156,7 @@ export component MainWindow inherits Window {
     // repaints changed regions and the restored surface is empty, so the whole window must be dirtied.
     in-out property <bool> repaint-nudge: false;
     title: "IRMS v" + root.release-version + " · Native Beta";
+    icon: @image-url("assets/logo.png");
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 1024px;
@@ -160,6 +171,7 @@ export component MainWindow inherits Window {
             background: Theme.surface;
             HorizontalLayout {
                 padding-left: 24px; padding-right: 20px; spacing: 6px;
+                VerticalLayout { alignment: center; LogoMark { size: 40px; } }
                 Text { text: "IRMS"; font-size: 21px; font-weight: 800; color: Theme.accent; vertical-alignment: center; }
                 Rectangle { width: 14px; }
                 for t[i] in ["即時監測", "動作處方", "療程紀錄", "工具", "設定"]: NavTab { text: t; active: App.view == i; clicked => { App.view = i; } }
@@ -212,7 +224,11 @@ export component MainWindow inherits Window {
             width: 480px; height: 300px;
             VerticalLayout {
                 padding: 24px; spacing: 16px;
-                Text { text: "IRMS v" + root.release-version; font-size: 22px; color: Theme.ink; }
+                HorizontalLayout {
+                    spacing: 12px; alignment: start;
+                    LogoMark { size: 40px; }
+                    Text { text: "IRMS v" + root.release-version; font-size: 22px; color: Theme.ink; vertical-alignment: center; }
+                }
                 Text { text: "Windows 原生測試版 · 真機驗收尚未完成"; color: Theme.dim; }
                 AboutSlint { }
                 Btn { text: "關閉"; clicked => { root.about-open = false; } }
