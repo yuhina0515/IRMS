@@ -117,73 +117,97 @@ export component ActionsView inherits VerticalLayout {
 }
 
 export component HistoryView inherits VerticalLayout {
-    spacing: 14px;
+    in property <bool> compact: false;
+    property <bool> picked: App.review >= 0 && App.review < App.sessions.length;
+    spacing: root.compact ? 10px : 14px;
 
-    PageHead { title: "療程紀錄"; sub: "每一場療程的處方、次數與來源;點「回顧」查看完整分析。"; }
-    Card {
+    PageHead {
+        title: "療程紀錄";
+        sub: "每一場療程的處方、次數與來源;選取任一場次查看完整分析與匯出。";
+        if App.session-locked: VerticalLayout { alignment: center; Chip { text: "! 療程進行中,刪除功能已鎖定"; tone: Theme.warn; } }
+    }
+    HorizontalLayout {
+        spacing: 14px;
         vertical-stretch: 1;
-        VerticalLayout {
-            padding: 12px; spacing: 0px; // hidden rows (other pages) must not leave gaps
-            HorizontalLayout {
-                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
-                Text { width: 190px; text: "開始時間"; font-size: 13px; color: Theme.dim; vertical-alignment: center; }
-                Text { horizontal-stretch: 1; text: "動作"; font-size: 13px; color: Theme.dim; vertical-alignment: center; }
-                Text { width: 90px; text: "完成"; font-size: 13px; color: Theme.dim; vertical-alignment: center; }
-                Text { width: 80px; text: "時長"; font-size: 13px; color: Theme.dim; vertical-alignment: center; }
-                Text { width: 170px; text: "操作"; font-size: 13px; color: Theme.dim; vertical-alignment: center; }
-            }
-            Rectangle { height: 1px; background: Theme.border; }
-            if App.sessions.length == 0: Text {
-                text: "還沒有療程紀錄。完成一場療程後會出現在這裡。";
-                font-size: 14px; color: Theme.dim; horizontal-alignment: center; vertical-alignment: center; vertical-stretch: 1;
-            }
-            // v3 rule: no page scrolling; the list is paged, eight rows per page.
-            for s[i] in App.sessions: Row {
-                property <bool> on-page: floor(i / App.history-page-size) == App.history-page;
-                height: self.on-page ? 48px : 0px;
-                visible: self.on-page;
-                selected: App.review == i;
+        Card {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: root.compact ? 8px : 12px; spacing: 0px; // hidden rows (other pages) must not leave gaps
                 HorizontalLayout {
-                    padding-left: 16px; padding-right: 16px; spacing: 12px;
-                    Text { width: 190px; text: s.started; font-size: 15px; color: Theme.ink; vertical-alignment: center; }
-                    HorizontalLayout {
-                        horizontal-stretch: 1; spacing: 8px; alignment: start;
-                        Text { text: s.action; font-size: 15px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
-                        if s.demo: VerticalLayout { alignment: center; Chip { text: "模擬資料"; tone: Theme.warn; } }
-                    }
-                    Text { width: 90px; text: s.reps + " 次"; font-size: 15px; color: Theme.ink; vertical-alignment: center; }
-                    Text { width: 80px; text: s.duration; font-size: 15px; color: Theme.ink; vertical-alignment: center; }
-                    HorizontalLayout {
-                        width: 170px; spacing: 6px; alignment: start;
-                        VerticalLayout { alignment: center; Btn { text: "回顧"; min-height: 36px; primary: true; clicked => { App.review = i; App.request-review(i); } } }
-                        VerticalLayout { alignment: center; Btn { text: "刪除"; min-height: 36px; quiet: true; ink: Theme.danger; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-session(s.id); } } }
-                    }
+                    height: 30px; padding-left: 16px; padding-right: 12px; spacing: 12px;
+                    Text { width: 150px; text: "開始時間"; font-size: 13px; color: Theme.dim; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; text: "動作"; font-size: 13px; color: Theme.dim; vertical-alignment: center; }
+                    Text { width: 120px; text: "完成 / 時長"; font-size: 13px; color: Theme.dim; vertical-alignment: center; horizontal-alignment: right; }
                 }
-            }
-            if App.sessions.length > 0: Rectangle { vertical-stretch: 1; }
-            if App.review >= 0 && App.review < App.sessions.length: Rectangle {
-                height: 86px; border-radius: min(Theme.radius, 12px); background: Theme.raised;
-                HorizontalLayout {
-                    padding-left: 16px; padding-right: 12px; spacing: 16px;
-                    VerticalLayout {
-                        alignment: center; horizontal-stretch: 1; spacing: 4px;
-                        Text {
-                            text: "回顧 · " + App.sessions[App.review].action + " · 完成 " + App.sessions[App.review].reps + " 次 · 時長 " + App.sessions[App.review].duration;
-                            font-size: 15px; font-weight: 700; color: Theme.ink;
+                Rectangle { height: 1px; background: Theme.border; }
+                if App.sessions.length == 0: Text {
+                    text: "還沒有療程紀錄。完成一場療程後會出現在這裡。";
+                    font-size: 14px; color: Theme.dim; horizontal-alignment: center; vertical-alignment: center; vertical-stretch: 1; wrap: word-wrap;
+                }
+                // v3 rule: no page scrolling; the list is paged. The whole row opens the review.
+                for s[i] in App.sessions: Row {
+                    property <bool> on-page: floor(i / App.history-page-size) == App.history-page;
+                    height: !self.on-page ? 0px : root.compact ? 60px : 70px;
+                    visible: self.on-page;
+                    selected: App.review == i;
+                    clicked => { App.review = i; App.request-review(i); }
+                    HorizontalLayout {
+                        padding-left: 16px; padding-right: 12px; spacing: 12px;
+                        Text { width: 150px; text: s.started; font-size: 14px; color: Theme.ink; vertical-alignment: center; }
+                        VerticalLayout {
+                            horizontal-stretch: 1; alignment: center; spacing: 3px;
+                            Text { text: s.action; font-size: 15px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                            HorizontalLayout { alignment: start; Chip { text: s.demo ? "模擬資料" : "裝置資料"; tone: s.demo ? Theme.warn : Theme.good; } }
                         }
-                        // Statistics from irms_core::session_analysis (full readings, time-weighted).
-                        Text { text: App.review-summary; font-size: 13px; color: Theme.dim; wrap: word-wrap; }
-                        if App.export-notice != "": Text { text: App.export-notice; font-size: 12px; color: Theme.dim; wrap: word-wrap; }
+                        Text { width: 120px; text: s.reps + " 次 · " + s.duration; font-size: 14px; color: Theme.ink; vertical-alignment: center; horizontal-alignment: right; }
                     }
-                    VerticalLayout { alignment: center; spacing: 6px; Btn { text: "匯出 CSV"; min-height: 36px; clicked => { App.export-session(App.review); } } Btn { text: "關閉"; min-height: 36px; clicked => { App.review = -1; App.export-notice = ""; } } }
+                }
+                if App.sessions.length > 0: Rectangle { vertical-stretch: 1; }
+                Rectangle { height: 1px; background: Theme.border; }
+                Rectangle { height: 6px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    property <int> pages: max(1, ceil(App.sessions.length / App.history-page-size));
+                    Text { text: "共 " + App.sessions.length + " 場 · 第 " + (App.history-page + 1) + " / " + parent.pages + " 頁"; font-size: 12px; color: Theme.dim; vertical-alignment: center; horizontal-stretch: 1; }
+                    Btn { text: "上一頁"; min-height: 34px; enabled: App.history-page > 0; clicked => { App.review = -1; App.history-page -= 1; } }
+                    Btn { text: "下一頁"; min-height: 34px; enabled: App.history-page < parent.pages - 1; clicked => { App.review = -1; App.history-page += 1; } }
                 }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                property <int> pages: max(1, ceil(App.sessions.length / App.history-page-size));
-                Text { text: "共 " + App.sessions.length + " 場 · 第 " + (App.history-page + 1) + " / " + parent.pages + " 頁"; font-size: 12px; color: Theme.dim; vertical-alignment: center; horizontal-stretch: 1; }
-                Btn { text: "上一頁"; min-height: 34px; enabled: App.history-page > 0; clicked => { App.review = -1; App.history-page -= 1; } }
-                Btn { text: "下一頁"; min-height: 34px; enabled: App.history-page < parent.pages - 1; clicked => { App.review = -1; App.history-page += 1; } }
+        }
+        Card {
+            width: 40%;
+            if !root.picked: Text {
+                x: 20px; width: parent.width - 40px;
+                text: "選擇左側的一場療程查看回顧。";
+                font-size: 14px; color: Theme.dim; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
+            }
+            if root.picked: VerticalLayout {
+                padding: root.compact ? 14px : 20px; spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1; spacing: 3px;
+                        Text { text: "回顧 · " + App.sessions[App.review].action; font-size: 18px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+                        Text { text: App.sessions[App.review].started; font-size: 13px; color: Theme.dim; }
+                        HorizontalLayout { alignment: start; Chip { text: App.sessions[App.review].demo ? "模擬資料" : "裝置資料"; tone: App.sessions[App.review].demo ? Theme.warn : Theme.good; } }
+                    }
+                    VerticalLayout { alignment: start; Btn { text: "關閉"; min-height: 32px; clicked => { App.review = -1; App.export-notice = ""; } } }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Stat { label: "完成"; value: App.sessions[App.review].reps + " 次"; }
+                    Stat { label: "時長"; value: App.sessions[App.review].duration; }
+                }
+                // Statistics from irms_core::session_analysis (full readings, time-weighted).
+                Text { text: App.review-summary; font-size: 13px; color: Theme.ink; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+                if App.export-notice != "": Text { text: App.export-notice; font-size: 12px; color: Theme.dim; wrap: word-wrap; }
+                Rectangle { height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    Btn { text: "刪除紀錄"; quiet: true; destructive: true; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-session(App.sessions[App.review].id); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Btn { text: "匯出 CSV"; primary: true; clicked => { App.export-session(App.review); } }
+                }
             }
         }
     }
