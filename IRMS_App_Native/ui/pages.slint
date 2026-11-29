@@ -164,7 +164,7 @@ export component ToolsView inherits VerticalLayout {
     Card {
         vertical-stretch: 1;
         VerticalLayout {
-            padding: 14px; spacing: 14px;
+            padding: 10px; spacing: 8px;
             HorizontalLayout {
                 spacing: 6px; alignment: start;
                 Btn { text: "角度範圍測量"; min-height: 36px; active: root.tab == 0; clicked => { root.tab = 0; } }
@@ -172,11 +172,11 @@ export component ToolsView inherits VerticalLayout {
             }
             Rectangle { height: 1px; background: Theme.border; }
             if root.tab == 0: VerticalLayout {
-                spacing: 10px; alignment: start; padding-left: 8px;
+                spacing: 6px; alignment: start; padding-left: 8px;
                 Text { text: "舒適角度:在此之內不痛或只有輕微疼痛。極限範圍:很痛但還能到達的角度(選填)。每個人都不一樣,所以沒有預設值。"; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
                 HorizontalLayout {
                     spacing: 14px; alignment: start;
-                    Text { text: (App.conn == 2 && App.valid-angle) ? App.angle-text : "—"; font-size: 44px; font-weight: 700; color: Theme.ink; }
+                    Text { text: (App.conn == 2 && App.valid-angle) ? App.angle-text : "—"; font-size: 34px; font-weight: 700; color: Theme.ink; }
                     Text { text: (App.conn == 2 && App.valid-angle) ? "目前膝關節角度" : "尚無即時膝角(請先連線裝置)"; font-size: 14px; color: Theme.dim; vertical-alignment: center; }
                     if App.range-peak >= 0 && App.range-step < 2: Text { text: "本次最大 " + App.range-peak + "°"; font-size: 14px; color: Theme.dim; vertical-alignment: center; }
                 }
@@ -217,7 +217,7 @@ export component ToolsView inherits VerticalLayout {
                     for r in App.range-rows: HorizontalLayout {
                         spacing: 10px;
                         Text { text: r.text + (r.current ? " · 目前生效" : ""); font-size: 14px; color: r.current ? Theme.ink : Theme.dim; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
-                        Btn { text: "刪除"; min-height: 28px; quiet: true; ink: Theme.danger; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-range(r.id); } }
+                        Btn { text: "刪除"; min-height: 24px; quiet: true; ink: Theme.danger; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-range(r.id); } }
                     }
                 }
                 if App.range-total > App.range-rows.length: Text { text: "共 " + App.range-total + " 筆,顯示最近 " + App.range-rows.length + " 筆。"; font-size: 13px; color: Theme.dim; }

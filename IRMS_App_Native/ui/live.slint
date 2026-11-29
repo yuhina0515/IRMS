@@ -42,7 +42,9 @@ export global Live {
 }
 
 export component LiveView inherits VerticalLayout {
-    spacing: 14px;
+    // Set by the shell for short windows and while a global error line takes vertical space.
+    in property <bool> compact: false;
+    spacing: root.compact ? 10px : 14px;
     property <bool> live: App.conn == 2;
 
     PageHead {
@@ -56,7 +58,7 @@ export component LiveView inherits VerticalLayout {
     }
 
     band := Rectangle {
-        height: 72px;
+        height: root.compact ? 60px : 72px;
         border-radius: Theme.radius;
         property <color> tone: Live.coach-tone == 1 ? Theme.good : Live.coach-tone == 2 ? Theme.danger : Live.coach-tone == 3 ? Theme.warn : Theme.dim;
         background: Live.coach-tone == 0 ? Theme.surface : self.tone.with-alpha(0.16);
@@ -96,10 +98,11 @@ export component LiveView inherits VerticalLayout {
         Card {
             horizontal-stretch: 1;
             VerticalLayout {
-                padding: 22px;
-                spacing: 6px;
+                padding: root.compact ? 12px : 22px;
+                padding-left: 22px; padding-right: 22px;
+                spacing: root.compact ? 3px : 6px;
                 Text { text: "主指標 · " + Live.metric-label; font-size: 14px; color: Theme.dim; }
-                Text { text: root.live ? Live.metric-text : "—"; font-size: 96px; font-weight: 700; color: Theme.ink; }
+                Text { text: root.live ? Live.metric-text : "—"; font-size: root.compact ? 64px : 96px; font-weight: 700; color: Theme.ink; }
                 Text {
                     text: Live.zone-text + " 目標區間 · " + (App.comfort < 0 ? "尚未量測個人角度範圍" : "舒適 " + App.comfort + "°" + (App.limit < 0 ? "" : " · 極限 " + App.limit + "°"));
                     font-size: 14px; color: Theme.dim;
@@ -127,7 +130,7 @@ export component LiveView inherits VerticalLayout {
                 Text { text: "近 5 秒趨勢"; font-size: 12px; color: Theme.dim; }
                 trend := Rectangle {
                     vertical-stretch: 1;
-                    min-height: 50px;
+                    min-height: 24px;
                     clip: true;
                     init => { Live.chart-w = self.width; Live.chart-h = self.height; }
                     changed width => { Live.chart-w = self.width; }
@@ -147,8 +150,12 @@ export component LiveView inherits VerticalLayout {
             }
         }
 
-        Rectangle {
+        pose := Rectangle {
             width: 360px;
+            // The stage shrinks with the card instead of running under the dock.
+            property <length> stage: max(120px, min(300px, self.height - 56px));
+            property <float> k: self.stage / 300px;
+            min-height: 180px;
             border-radius: Theme.radius;
             background: Theme.raised;
             HorizontalLayout {
@@ -161,27 +168,27 @@ export component LiveView inherits VerticalLayout {
             }
             if !root.live: Text { text: "尚無即時資料"; font-size: 20px; font-weight: 700; color: Theme.dim; horizontal-alignment: center; vertical-alignment: center; }
             if root.live && App.pose-view == 0: Rectangle {
-                x: (parent.width - 300px) / 2; y: 56px;
-                width: 300px; height: 300px;
-                Text { x: 210px; y: 0px; text: "前方 →"; font-size: 13px; color: Theme.dim; }
+                x: (parent.width - pose.stage) / 2; y: 52px;
+                width: pose.stage; height: pose.stage;
+                Text { x: 210px * pose.k; y: 0px; text: "前方 →"; font-size: 13px; color: Theme.dim; }
                 Path {
-                    width: 300px; height: 300px;
+                    width: parent.width; height: parent.height;
                     viewbox-width: 300; viewbox-height: 300;
                     commands: Live.limb-path;
-                    stroke: Theme.accent; stroke-width: 14px;
+                    stroke: Theme.accent; stroke-width: 14px * pose.k;
                     stroke-line-cap: round; stroke-line-join: round;
                     fill: transparent;
                 }
-                Rectangle { x: Live.hip-x * 1px - 11px; y: Live.hip-y * 1px - 11px; width: 22px; height: 22px; border-radius: 11px; background: Theme.raised; border-width: 4px; border-color: Theme.accent; }
-                Rectangle { x: Live.knee-x * 1px - 11px; y: Live.knee-y * 1px - 11px; width: 22px; height: 22px; border-radius: 11px; background: Theme.raised; border-width: 4px; border-color: Theme.accent; }
-                Text { x: Live.knee-x * 1px + 20px; y: Live.knee-y * 1px - 26px; text: Live.knee-label; font-size: 15px; font-weight: 700; color: Theme.ink; }
-                Rectangle { x: 40px; y: 282px; width: 220px; height: 2px; background: Theme.border; }
+                Rectangle { x: Live.hip-x * 1px * pose.k - 11px; y: Live.hip-y * 1px * pose.k - 11px; width: 22px; height: 22px; border-radius: 11px; background: Theme.raised; border-width: 4px; border-color: Theme.accent; }
+                Rectangle { x: Live.knee-x * 1px * pose.k - 11px; y: Live.knee-y * 1px * pose.k - 11px; width: 22px; height: 22px; border-radius: 11px; background: Theme.raised; border-width: 4px; border-color: Theme.accent; }
+                Text { x: Live.knee-x * 1px * pose.k + 20px; y: Live.knee-y * 1px * pose.k - 26px; text: Live.knee-label; font-size: 15px; font-weight: 700; color: Theme.ink; }
+                Rectangle { x: 40px * pose.k; y: 282px * pose.k; width: 220px * pose.k; height: 2px; background: Theme.border; }
             }
             // 3D pose rendered by leg3d.rs. Drag to orbit, wheel to zoom, double click to reset.
             if root.live && App.pose-view == 1: Rectangle {
-                x: (parent.width - 300px) / 2; y: 56px;
-                width: 300px; height: 300px;
-                Image { width: 300px; height: 300px; source: Live.leg3d-image; }
+                x: (parent.width - 300px) / 2; y: 52px;
+                width: 300px; height: pose.stage;
+                Image { x: (parent.width - pose.stage) / 2; width: pose.stage; height: pose.stage; source: Live.leg3d-image; }
                 orbit := TouchArea {
                     property <float> from-yaw;
                     property <float> from-pitch;
@@ -210,10 +217,10 @@ export component LiveView inherits VerticalLayout {
                     active: Live.show-roll;
                     clicked => { Live.show-roll = !Live.show-roll; }
                 }
-                Text { x: 0; y: 284px; width: 300px; text: Live.limb3d-note; font-size: 12px; color: Theme.dim; horizontal-alignment: center; }
+                Text { x: 0; y: parent.height - self.preferred-height; width: 300px; text: Live.limb3d-note; font-size: 12px; color: Theme.dim; horizontal-alignment: center; }
             }
             if root.live && App.pose-view == 2: VerticalLayout {
-                x: 24px; y: 70px; width: parent.width - 48px; spacing: 10px; alignment: start;
+                x: 24px; y: 54px; width: parent.width - 48px; spacing: root.compact ? 2px : 10px; alignment: start;
                 for row in [
                     { k: "大腿", n: "相對零位", v: App.thigh-text },
                     { k: "小腿", n: "相對零位", v: App.shin-text },
@@ -231,9 +238,9 @@ export component LiveView inherits VerticalLayout {
     }
 
     Card {
-        height: 76px;
+        height: root.compact ? 70px : 76px;
         HorizontalLayout {
-            padding-left: 22px; padding-right: 16px; padding-top: 10px; padding-bottom: 10px;
+            padding-left: 22px; padding-right: 16px; padding-top: root.compact ? 6px : 10px; padding-bottom: root.compact ? 6px : 10px;
             spacing: 28px;
             VerticalLayout {
                 Text { text: "已完成"; font-size: 12px; color: Theme.dim; }

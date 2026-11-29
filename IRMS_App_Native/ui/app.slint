@@ -142,6 +142,7 @@ component WearingCheck inherits Rectangle {
 export component MainWindow inherits Window {
     in property <string> release-version;
     private property <bool> about-open: false;
+    private property <bool> short-content: true;
     // Toggled by Rust right after the window is restored from minimized: the software renderer only
     // repaints changed regions and the restored surface is empty, so the whole window must be dirtied.
     in-out property <bool> repaint-nudge: false;
@@ -180,11 +181,20 @@ export component MainWindow inherits Window {
 
         if App.storage-error != "": Text { text: App.storage-error; color: Theme.danger; wrap: word-wrap; }
         if App.feedback-error != "": Text { text: App.feedback-error; color: Theme.danger; wrap: word-wrap; }
-        Rectangle {
+        content := Rectangle {
             vertical-stretch: 1;
+            // Read through change handlers: binding on a layout-driven height would be a loop.
+            init => { root.short-content = self.height < 650px; }
+            changed height => { root.short-content = self.height < 650px; }
+            // A screen that is taller than this area is cut here instead of pushing the footer
+            // (data-source label, About) off the window.
+            min-height: 0px;
+            clip: true;
             VerticalLayout {
-                padding: 22px; padding-bottom: 10px;
-                if App.view == 0: LiveView { }
+                padding: 14px; padding-left: 22px; padding-right: 22px; padding-bottom: 8px;
+                if App.view == 0: LiveView {
+                    compact: root.short-content;
+                }
                 if App.view == 1: ActionsView { }
                 if App.view == 2: HistoryView { }
                 if App.view == 3: ToolsView { }
