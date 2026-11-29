@@ -2312,6 +2312,74 @@ mod tests {
         }
     }
 
+    /// The pose stage's mouse handling, with events dispatched to Slint directly (default 1280 x 800).
+    #[test]
+    fn the_pose_stage_zooms_orbits_and_resets() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        use slint::{LogicalPosition, PhysicalSize};
+        slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
+        let ui = MainWindow::new().unwrap();
+        ui.window().set_size(PhysicalSize::new(1280, 800));
+        ui.show().unwrap();
+        let app = ui.global::<App>();
+        app.set_conn(2);
+        app.set_view(0);
+        app.set_pose_view(1);
+        let live = ui.global::<Live>();
+        let camera = || {
+            (
+                live.get_cam_yaw(),
+                live.get_cam_pitch(),
+                live.get_cam_zoom(),
+            )
+        };
+        assert_eq!(camera(), (35.0, 18.0, 1.0));
+
+        let at = |x: f32, y: f32| LogicalPosition::new(x, y);
+        let send = |event| ui.window().dispatch_event(event);
+        let (x, y) = (1078.0, 450.0);
+        let button = PointerEventButton::Left;
+        let press = |p| {
+            send(WindowEvent::PointerPressed {
+                position: p,
+                button,
+            })
+        };
+        let release = |p| {
+            send(WindowEvent::PointerReleased {
+                position: p,
+                button,
+            })
+        };
+        let moved = |p| send(WindowEvent::PointerMoved { position: p });
+
+        moved(at(x, y));
+        for _ in 0..8 {
+            send(WindowEvent::PointerScrolled {
+                position: at(x, y),
+                delta_x: 0.0,
+                delta_y: 120.0,
+            });
+        }
+        assert_eq!(camera().2, 1.2, "wheel zoom stops at the limit");
+
+        press(at(x, y));
+        moved(at(x + 50.0, y + 20.0));
+        release(at(x + 50.0, y + 20.0));
+        let (yaw, pitch, _) = camera();
+        assert!(
+            (yaw - 65.0).abs() < 0.5 && (pitch - 26.0).abs() < 0.5,
+            "{yaw} {pitch}"
+        );
+
+        moved(at(x, y));
+        for _ in 0..2 {
+            press(at(x, y));
+            release(at(x, y));
+        }
+        assert_eq!(camera(), (35.0, 18.0, 1.0), "double click resets");
+    }
+
     /// Owner's list item 5 on the simulated rig: the strap turns 25 deg mid-session, the slip monitor
     /// sees it from the knee repetitions, and the shin definition is carried over so the knee reads
     /// right again (and the roll that the turn produced disappears).

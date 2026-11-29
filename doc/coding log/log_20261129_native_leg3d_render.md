@@ -16,8 +16,11 @@ The native 3D view was one polyline in a fixed projection. The owner asked to fo
   (2026-09-25 device finding). The "顯示側向" button shows it as a wearing diagnostic. Not persisted.
 - Fixed: the old projection looked up from under the floor, and a raised straight leg left the stage.
 
-Checks: `cargo test` 73 passed, 1 ignored; clippy and fmt clean; simulator run with an isolated `--db`,
+Checks: `cargo test` 74 passed, 1 ignored (includes a mouse test: wheel limit, drag, double click); clippy and fmt clean; simulator run with an isolated `--db`,
 toggle and drag driven by window messages.
 
-Not checked: real device, wheel zoom and double click, dark and other themes, high-DPI screen, release
-build frame cost, Slint license or installer (unchanged).
+Release build keeps the tick at 49 Hz with the 3D view open; day and night themes looked at. Max zoom
+lowered to 1.2 so the hip stays on stage.
+
+Not checked: real device, high-DPI screen,
+Slint license or installer (unchanged).

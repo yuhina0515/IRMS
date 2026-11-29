@@ -196,7 +196,7 @@ export component LiveView inherits VerticalLayout {
                     }
                     scroll-event(e) => {
                         if e.delta-y == 0px { return reject; }
-                        Live.cam-zoom = clamp(Live.cam-zoom * (e.delta-y > 0px ? 1.08 : 0.92), 0.7, 1.6);
+                        Live.cam-zoom = clamp(Live.cam-zoom * (e.delta-y > 0px ? 1.08 : 0.92), 0.7, 1.2);
                         accept
                     }
                     double-clicked => { Live.cam-yaw = 35; Live.cam-pitch = 18; Live.cam-zoom = 1; }
