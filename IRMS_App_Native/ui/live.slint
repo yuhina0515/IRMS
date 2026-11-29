@@ -11,8 +11,11 @@ export global Live {
     in property <int> coach-tone;      // 0 neutral 1 good 2 danger 3 warn
     in property <string> chart-path;
     in property <string> limb-path;
-    in property <string> limb3d-path;
-    in property <string> grid3d-path;
+    in property <image> leg3d-image;
+    in-out property <float> cam-yaw: 35;     // degrees, drag to orbit
+    in-out property <float> cam-pitch: 18;
+    in-out property <float> cam-zoom: 1;
+    in-out property <bool> show-roll: false; // roll reflects wearing, so it is opt-in
     in property <string> limb3d-note;
     in property <string> knee-label;
     in property <float> knee-x: 110;
@@ -172,20 +175,38 @@ export component LiveView inherits VerticalLayout {
                 Text { x: Live.knee-x * 1px + 20px; y: Live.knee-y * 1px - 26px; text: Live.knee-label; font-size: 15px; font-weight: 700; color: Theme.ink; }
                 Rectangle { x: 40px; y: 282px; width: 220px; height: 2px; background: Theme.border; }
             }
-            // 3D pose: both segments from pitch + roll (gravity sensing has no heading), drawn as a projection.
+            // 3D pose rendered by leg3d.rs. Drag to orbit, wheel to zoom, double click to reset.
             if root.live && App.pose-view == 1: Rectangle {
                 x: (parent.width - 300px) / 2; y: 56px;
                 width: 300px; height: 300px;
-                Path {
-                    width: 300px; height: 300px; viewbox-width: 300; viewbox-height: 300;
-                    commands: Live.grid3d-path;
-                    stroke: Theme.border; stroke-width: 1.5px; fill: transparent;
+                Image { width: 300px; height: 300px; source: Live.leg3d-image; }
+                orbit := TouchArea {
+                    property <float> from-yaw;
+                    property <float> from-pitch;
+                    mouse-cursor: self.pressed ? grabbing : grab;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            self.from-yaw = Live.cam-yaw;
+                            self.from-pitch = Live.cam-pitch;
+                        }
+                    }
+                    moved => {
+                        Live.cam-yaw = self.from-yaw + (self.mouse-x - self.pressed-x) / 1px * 0.6;
+                        Live.cam-pitch = clamp(self.from-pitch + (self.mouse-y - self.pressed-y) / 1px * 0.4, 0, 70);
+                    }
+                    scroll-event(e) => {
+                        if e.delta-y == 0px { return reject; }
+                        Live.cam-zoom = clamp(Live.cam-zoom * (e.delta-y > 0px ? 1.08 : 0.92), 0.7, 1.2);
+                        accept
+                    }
+                    double-clicked => { Live.cam-yaw = 35; Live.cam-pitch = 18; Live.cam-zoom = 1; }
                 }
-                Path {
-                    width: 300px; height: 300px; viewbox-width: 300; viewbox-height: 300;
-                    commands: Live.limb3d-path;
-                    stroke: Theme.accent; stroke-width: 14px;
-                    stroke-line-cap: round; stroke-line-join: round; fill: transparent;
+                Text { x: 0px; y: 4px; text: "拖曳旋轉 · 滾輪縮放"; font-size: 12px; color: Theme.dim; }
+                Btn {
+                    x: parent.width - self.width; y: 0px; width: self.min-width; height: 30px;
+                    text: "顯示側向";
+                    active: Live.show-roll;
+                    clicked => { Live.show-roll = !Live.show-roll; }
                 }
                 Text { x: 0; y: 284px; width: 300px; text: Live.limb3d-note; font-size: 12px; color: Theme.dim; horizontal-alignment: center; }
             }
