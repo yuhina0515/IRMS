@@ -306,16 +306,27 @@ fn chart_path(buf: &[f64], w: f64, h: f64) -> String {
 
 /// Side view facing right, in the 300 x 300 stage: the thigh swings from the hip by the thigh
 /// pitch (positive = forward), the shin folds back from it by the knee flexion, plus a short foot.
-/// Returns the path and the knee position (for the joint marker and the angle label).
-fn limb_path(knee_deg: f64, thigh_deg: f64) -> (String, (f64, f64)) {
+/// The figure is shifted, never reshaped, to stay on the stage at any angle (a unit lying on a desk
+/// reads far outside the walking range). Returns the path, hip and knee (for the markers and label).
+fn limb_path(knee_deg: f64, thigh_deg: f64) -> (String, (f64, f64), (f64, f64)) {
     let (hx, hy, l) = (110.0, 40.0, 95.0);
     let t = thigh_deg.to_radians();
     let (kx, ky) = (hx + l * t.sin(), hy + l * t.cos());
     let f = (thigh_deg - knee_deg).to_radians();
     let (ax, ay) = (kx + l * f.sin(), ky + l * f.cos());
     let (fx, fy) = (ax + 30.0 * f.cos(), ay - 30.0 * f.sin());
+    // The whole leg is at most 220 long, so a shift is always enough inside 20..=280.
+    let shift = |v: [f64; 4]| {
+        let lo = v.into_iter().fold(f64::INFINITY, f64::min);
+        let hi = v.into_iter().fold(f64::NEG_INFINITY, f64::max);
+        (20.0 - lo).max(0.0) + (280.0 - hi).min(0.0)
+    };
+    let (dx, dy) = (shift([hx, kx, ax, fx]), shift([hy, ky, ay, fy]));
+    let (hx, kx, ax, fx) = (hx + dx, kx + dx, ax + dx, fx + dx);
+    let (hy, ky, ay, fy) = (hy + dy, ky + dy, ay + dy, fy + dy);
     (
-        format!("M {hx} {hy} L {kx:.1} {ky:.1} L {ax:.1} {ay:.1} L {fx:.1} {fy:.1}"),
+        format!("M {hx:.1} {hy:.1} L {kx:.1} {ky:.1} L {ax:.1} {ay:.1} L {fx:.1} {fy:.1}"),
+        (hx, hy),
         (kx, ky),
     )
 }
@@ -1399,7 +1410,9 @@ fn main() -> Result<(), slint::PlatformError> {
             live.set_time_text(format!("{:02}:{:02}", t / 60, t % 60).into());
             // Only the live screen draws the pose and the trend; skip the path strings elsewhere.
             if connected && app.get_view() == 0 {
-                let (path, (kx, ky)) = limb_path(angle, thigh);
+                let (path, (hx, hy), (kx, ky)) = limb_path(angle, thigh);
+                live.set_hip_x(hx as f32);
+                live.set_hip_y(hy as f32);
                 live.set_limb_path(path.into());
                 live.set_knee_x(kx as f32);
                 live.set_knee_y(ky as f32);
@@ -2310,6 +2323,26 @@ mod tests {
         fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
             Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
         }
+    }
+
+    #[test]
+    fn the_side_view_stays_on_its_stage_at_any_angle() {
+        for knee in (-180..=360).step_by(15) {
+            for thigh in (-180..=180).step_by(15) {
+                let (path, _, _) = limb_path(f64::from(knee), f64::from(thigh));
+                let numbers: Vec<f64> = path
+                    .split_whitespace()
+                    .filter_map(|t| t.parse().ok())
+                    .collect();
+                assert_eq!(numbers.len(), 8);
+                assert!(
+                    numbers.iter().all(|v| (19.9..=280.1).contains(v)),
+                    "knee {knee} thigh {thigh}: {path}"
+                );
+            }
+        }
+        // An ordinary standing pose is not moved.
+        assert_eq!(limb_path(0.0, 0.0).1, (110.0, 40.0));
     }
 
     /// The pose stage's mouse handling, with events dispatched to Slint directly (default 1280 x 800).
