@@ -40,6 +40,7 @@ export component Btn inherits Rectangle {
     // Deletes, resets and risk overrides: danger-colored text; with `primary`, a solid danger button.
     in property <bool> destructive: false;
     in property <color> ink: Theme.ink;
+    in property <length> outline: 1px;
     callback clicked;
     property <bool> filled: root.enabled && (root.primary || root.active);
     property <color> fill: root.destructive ? Theme.danger : Theme.accent;
@@ -48,7 +49,7 @@ export component Btn inherits Rectangle {
     border-radius: min(Theme.radius, self.height / 2);
     // Disabled buttons keep solid, readable colors instead of fading the whole control.
     background: root.filled ? root.fill : root.quiet ? (ta.has-hover && root.enabled ? Theme.raised : transparent) : ta.has-hover && root.enabled ? Theme.border : Theme.raised;
-    border-width: !root.enabled && root.active ? 2px : root.quiet ? 0px : 1px;
+    border-width: !root.enabled && root.active ? 2px : root.quiet ? 0px : root.outline;
     border-color: root.filled ? root.fill : !root.enabled && root.active ? Theme.dim : !root.enabled ? Theme.border : root.destructive ? Theme.danger : Theme.edge;
     label := Text {
         text: root.text;
