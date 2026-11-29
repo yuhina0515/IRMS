@@ -273,7 +273,7 @@ export component MainWindow inherits Window {
                 if App.view == 0: LiveView {
                     compact: root.short-content;
                 }
-                if App.view == 1: ActionsView { }
+                if App.view == 1: ActionsView { compact: root.short-content; }
                 if App.view == 2: HistoryView { }
                 if App.view == 3: ToolsView { }
                 if App.view == 4: SettingsView { }

@@ -1,5 +1,5 @@
 // Prescription, history, tools and settings screens (state comes from the App global, fed by main.rs).
-import { Theme, Btn, Card, Chip, Field, PageHead, App } from "theme.slint";
+import { Theme, Btn, Card, Chip, Field, Notice, PageHead, App } from "theme.slint";
 
 component Row inherits Rectangle {
     in property <bool> selected;
@@ -8,15 +8,34 @@ component Row inherits Rectangle {
     border-radius: min(Theme.radius, 12px);
     ta := TouchArea { clicked => { root.clicked(); } }
     @children
+    // The selected row is marked by a bar as well as by its tint.
+    if root.selected: Rectangle { x: 0; y: 10px; width: 4px; height: parent.height - 20px; border-radius: 2px; background: Theme.accent; }
+}
+
+component Stat inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    background: Theme.raised;
+    border-radius: min(Theme.radius, 12px);
+    horizontal-stretch: 1;
+    VerticalLayout {
+        padding: 10px; padding-left: 14px;
+        Text { text: root.label; font-size: 12px; color: Theme.dim; }
+        Text { text: root.value; font-size: 22px; font-weight: 700; color: Theme.ink; }
+    }
 }
 
 export component ActionsView inherits VerticalLayout {
-    spacing: 14px;
+    in property <bool> compact: false;
+    property <bool> editable: !App.session-locked && !App.closing && !App.disconnecting;
+    // Only one solid primary at a time: "use for live" when the picked action is not the active one.
+    property <bool> can-use-picked: App.has-picked-action && App.active-action-id != App.picked-action-id;
+    spacing: root.compact ? 10px : 14px;
     PageHead {
         title: "動作處方";
         sub: "每個動作都寫清楚目標與保持時間;舒適角度與極限範圍屬於個人量測,不隨動作設定。";
-        VerticalLayout { alignment: center; Btn { text: "還原預設"; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-restore-actions(); } } }
-        VerticalLayout { alignment: center; Btn { text: "+ 新增動作"; primary: true; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.new-action(); } } }
+        if App.session-locked: VerticalLayout { alignment: center; Chip { text: "! 療程進行中已鎖定編輯"; tone: Theme.warn; } }
+        VerticalLayout { alignment: center; Btn { text: "+ 新增動作"; primary: !root.can-use-picked; ink: Theme.accent; outline: 2px; enabled: root.editable; clicked => { App.new-action(); } } }
     }
     HorizontalLayout {
         spacing: 14px;
@@ -24,32 +43,39 @@ export component ActionsView inherits VerticalLayout {
         Card {
             horizontal-stretch: 1;
             VerticalLayout {
-                padding: 12px; spacing: 0px; // hidden rows must not leave gaps
+                padding: root.compact ? 8px : 12px; spacing: 0px; // hidden rows must not leave gaps
                 Field { placeholder: "搜尋名稱或說明…"; text <=> App.search; edited(t) => { App.search-edited(t); } }
+                Rectangle { height: root.compact ? 6px : 10px; }
+                if App.action-matches == 0: Text { text: "找不到符合的動作處方"; font-size: 14px; color: Theme.dim; horizontal-alignment: center; vertical-alignment: center; vertical-stretch: 1; }
                 for a[i] in App.actions: Row {
                     property <bool> on-page: a.shown && floor(a.position / 5) == App.action-page;
-                    height: self.on-page ? 72px : 0px;
+                    height: !self.on-page ? 0px : root.compact ? 60px : 72px;
                     visible: self.on-page;
                     selected: App.picked-action-id == a.id;
                     clicked => { App.pick-action(a.id); }
                     VerticalLayout {
-                        padding-left: 16px; padding-right: 16px; alignment: center; spacing: 6px;
+                        padding-left: 16px; padding-right: 16px; alignment: center; spacing: root.compact ? 3px : 6px;
                         HorizontalLayout {
                             spacing: 10px; alignment: start;
                             Text { text: a.name; font-size: 17px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
                             Chip { text: a.kind; }
-                            if App.active-action-id == a.id: Chip { text: "使用中"; tone: Theme.good; }
+                            if App.active-action-id == a.id: Chip { text: "✔ 使用中"; tone: Theme.good; }
                         }
                         HorizontalLayout {
-                            Text { text: "目標 " + a.target; font-size: 14px; color: Theme.dim; }
-                            Text { text: "保持 " + a.hold; font-size: 14px; color: Theme.dim; }
+                            Text { width: 220px; text: "目標 " + a.target; font-size: 14px; color: Theme.dim; }
+                            Text { text: "保持 " + a.hold; font-size: 14px; color: Theme.dim; horizontal-stretch: 1; }
                         }
                     }
                 }
-                Rectangle { vertical-stretch: 1; }
-                HorizontalLayout { spacing: 6px;
+                if App.action-matches > 0: Rectangle { vertical-stretch: 1; }
+                Rectangle { height: 1px; background: Theme.border; }
+                Rectangle { height: 6px; }
+                HorizontalLayout { spacing: 8px;
                     property <int> pages: max(1,ceil(App.action-matches / 5));
-                    Text { text: "共 " + App.action-matches + " 個 · " + (App.action-page + 1) + " / " + parent.pages + " 頁"; font-size: 12px; color: Theme.dim; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text { text: "共 " + App.action-matches + " 個 · " + (App.action-page + 1) + " / " + parent.pages + " 頁"; font-size: 12px; color: Theme.dim; vertical-alignment: center; }
+                    // Bulk destructive action, away from the create button.
+                    Btn { text: "還原預設"; quiet: true; destructive: true; min-height: 34px; enabled: root.editable; clicked => { App.request-restore-actions(); } }
+                    Rectangle { horizontal-stretch: 1; }
                     Btn { text: "上一頁"; min-height: 34px; enabled: App.action-page > 0; clicked => { App.action-page -= 1; } }
                     Btn { text: "下一頁"; min-height: 34px; enabled: App.action-page < parent.pages - 1; clicked => { App.action-page += 1; } }
                 }
@@ -58,26 +84,32 @@ export component ActionsView inherits VerticalLayout {
         Card {
             width: 42%;
             if !App.has-picked-action: Text {
+                x: 20px; width: parent.width - 40px;
                 text: "選擇左側的動作查看內容,或新增一個動作。";
-                font-size: 14px; color: Theme.dim; horizontal-alignment: center; vertical-alignment: center;
+                font-size: 14px; color: Theme.dim; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
             }
             if App.has-picked-action: VerticalLayout {
-                padding: 22px; spacing: 12px; alignment: start;
+                padding: root.compact ? 16px : 22px; spacing: 10px;
                 Text { text: App.picked-action.name; font-size: 21px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
-                Chip { text: App.picked-action.kind; }
+                HorizontalLayout {
+                    spacing: 8px; alignment: start;
+                    Chip { text: App.picked-action.kind; }
+                    if App.active-action-id == App.picked-action-id: Chip { text: "✔ 使用中"; tone: Theme.good; }
+                }
                 Text { text: App.picked-action.note; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
                 HorizontalLayout {
-                    spacing: 24px; alignment: start;
-                    VerticalLayout { Text { text: "目標"; font-size: 12px; color: Theme.dim; } Text { text: App.picked-action.target; font-size: 24px; font-weight: 700; color: Theme.ink; } }
-                    VerticalLayout { Text { text: "保持"; font-size: 12px; color: Theme.dim; } Text { text: App.picked-action.hold; font-size: 24px; font-weight: 700; color: Theme.ink; } }
+                    spacing: 10px;
+                    Stat { label: "目標"; value: App.picked-action.target; }
+                    Stat { label: "保持"; value: App.picked-action.hold; }
                 }
+                Rectangle { vertical-stretch: 1; }
+                Rectangle { height: 1px; background: Theme.border; }
                 HorizontalLayout {
-                    spacing: 10px; alignment: start;
-                    Btn { text: App.active-action-id == App.picked-action-id ? "目前使用中" : "用於即時監測"; primary: true; enabled: !App.session-locked && !App.closing && !App.disconnecting && App.active-action-id != App.picked-action-id; clicked => { App.select-action(App.picked-action-id); } }
-                    Btn { text: "編輯"; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.edit-action(App.picked-action-id); } }
-                }
-                HorizontalLayout {
-                    Btn { text: "刪除動作"; ink: Theme.danger; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-action(App.picked-action-id); } }
+                    spacing: 8px;
+                    Btn { text: "刪除動作"; quiet: true; destructive: true; enabled: root.editable; clicked => { App.request-delete-action(App.picked-action-id); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Btn { text: "編輯"; enabled: root.editable; clicked => { App.edit-action(App.picked-action-id); } }
+                    Btn { text: App.active-action-id == App.picked-action-id ? "目前使用中" : "用於即時監測"; primary: true; enabled: root.editable && root.can-use-picked; clicked => { App.select-action(App.picked-action-id); } }
                 }
             }
         }
