@@ -96,6 +96,80 @@ export component Card inherits Rectangle {
     border-color: Theme.border;
 }
 
+// Status symbol drawn with shapes so it never depends on a glyph, and color is not the only cue.
+// kind: 0 info, 1 done (check mark), 2 problem ("!"), 3 warning ("!")
+export component Badge inherits Rectangle {
+    in property <int> kind: 0;
+    in property <length> size: 18px;
+    in property <color> tone: root.kind == 1 ? Theme.good : root.kind == 2 ? Theme.danger : root.kind == 3 ? Theme.warn : Theme.dim;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: root.tone;
+    if root.kind == 1: Path {
+        width: root.size; height: root.size; viewbox-width: 30; viewbox-height: 30;
+        commands: "M 8 15.5 L 13 20.5 L 22 10.5";
+        stroke: Theme.surface; stroke-width: root.size / 8; fill: transparent;
+    }
+    if root.kind != 1: Text {
+        text: root.kind == 0 ? "i" : "!";
+        font-size: root.size * 0.72; font-weight: 700; color: Theme.surface;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+}
+
+// A message with a symbol on a tinted background; extra controls go on the right.
+export component Notice inherits Rectangle {
+    in property <string> text;
+    in property <int> kind: 0;
+    in property <length> font-size: 13px;
+    property <color> tone: root.kind == 1 ? Theme.good : root.kind == 2 ? Theme.danger : root.kind == 3 ? Theme.warn : Theme.dim;
+    border-radius: min(Theme.radius, 10px);
+    background: root.kind == 1 ? Theme.good-bg : root.kind == 2 ? Theme.danger-bg : root.kind == 3 ? Theme.warn-bg : Theme.raised;
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 12px; padding-top: 7px; padding-bottom: 7px; spacing: 10px;
+        VerticalLayout { alignment: center; Badge { kind: root.kind; size: 18px; } }
+        Text { text: root.text; font-size: root.font-size; color: root.kind == 2 || root.kind == 3 ? root.tone : Theme.ink; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+        @children
+    }
+}
+
+// Logo variant A2 (bent knee, goniometer arc, two sensor nodes), drawn on a 64-unit grid.
+export component LogoMark inherits Rectangle {
+    in property <length> size: 40px;
+    property <length> u: root.size / 64;
+    width: root.size;
+    height: root.size;
+    Path {
+        width: root.size; height: root.size; viewbox-width: 64; viewbox-height: 64;
+        commands: "M 48.3 17.4 A 24.5 24.5 0 0 1 49.3 46.2";
+        fill: transparent; stroke: Theme.brand-primary; stroke-width: 4.4 * root.u; stroke-line-cap: round;
+    }
+    Path {
+        width: root.size; height: root.size; viewbox-width: 64; viewbox-height: 64;
+        commands: "M 10.6 22.8 L 20.0 27.8";
+        fill: transparent; stroke: Theme.brand-secondary; stroke-width: 4.6 * root.u; stroke-line-cap: round;
+    }
+    Path {
+        width: root.size; height: root.size; viewbox-width: 64; viewbox-height: 64;
+        commands: "M 17.6 10.6 L 35.3 24.5 A 10.2 10.2 0 0 1 29.0 42.7 A 4.0 4.0 0 0 0 25.0 46.7 L 25.0 54.4";
+        fill: transparent; stroke: Theme.brand-primary; stroke-width: 5.2 * root.u; stroke-line-cap: round; stroke-line-join: round;
+    }
+    Rectangle { x: 24.4 * root.u; y: 27.9 * root.u; width: 9.2 * root.u; height: self.width; border-radius: self.width / 2; background: Theme.brand-pivot; }
+    // Day: filled nodes. Night: ringed nodes, drawn straight on the dark surface.
+    for node in [{ x: 42.7, y: 12.2 }, { x: 44.1, y: 51.8 }]: Rectangle {
+        x: (node.x - 6.4) * root.u; y: (node.y - 6.4) * root.u;
+        width: 12.8 * root.u; height: self.width; border-radius: self.width / 2;
+        background: Theme.dark ? transparent : Theme.brand-primary;
+        border-width: Theme.dark ? 2.4 * root.u : 0px;
+        border-color: Theme.brand-primary;
+        Rectangle {
+            width: (Theme.dark ? 4.0 : 6.0) * root.u; height: self.width; border-radius: self.width / 2;
+            background: Theme.brand-node-core;
+        }
+    }
+}
+
 export component PageHead inherits HorizontalLayout {
     in property <string> title;
     in property <string> sub;

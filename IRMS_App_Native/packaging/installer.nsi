@@ -30,7 +30,7 @@ VIAddVersionKey /LANG=1033 "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=1033 "FileVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=1033 "FileDescription" "IRMS Native Beta Installer"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) 2026 IRMS Team"
-!define MUI_ICON "..\..\IRMS_App_Tauri\src-tauri\icons\icon.ico"
+!define MUI_ICON "..\ui\assets\icon.ico"
 !define MUI_UNICON "${MUI_ICON}"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "README.txt"
