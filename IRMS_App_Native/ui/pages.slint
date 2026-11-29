@@ -97,13 +97,17 @@ export component ActionsView inherits VerticalLayout {
                     Chip { text: App.picked-action.kind; }
                     if App.active-action-id == App.picked-action-id: Chip { text: "✔ 使用中"; tone: Theme.good; }
                 }
-                Text { text: App.picked-action.note; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
                 HorizontalLayout {
                     spacing: 10px;
+                    vertical-stretch: 0;
                     Stat { label: "目標"; value: App.picked-action.target; }
                     Stat { label: "保持"; value: App.picked-action.hold; }
                 }
-                Rectangle { vertical-stretch: 1; }
+                // The description takes what is left and is cut there, so it can never push the buttons away.
+                Rectangle {
+                    vertical-stretch: 1; min-height: 0px; clip: true;
+                    Text { x: 0; y: 0; width: parent.width; height: parent.height; text: App.picked-action.note; font-size: 14px; color: Theme.dim; wrap: word-wrap; overflow: elide; vertical-alignment: top; }
+                }
                 Rectangle { height: 1px; background: Theme.border; }
                 HorizontalLayout {
                     spacing: 8px;
@@ -660,8 +664,8 @@ export component SettingsView inherits VerticalLayout {
                         if App.tips.length > 0: Rectangle {
                             background: Theme.raised; border-radius: min(Theme.radius, 12px);
                             VerticalLayout {
-                                padding: 12px; spacing: 6px;
-                                for tip[i] in App.tips: Text { visible: i < 5; height: i < 5 ? self.preferred-height : 0px; text: "· " + tip; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                                padding: 12px; spacing: 0px; // hidden rows must not leave gaps
+                                for tip[i] in App.tips: Text { visible: i < 5; height: i < 5 ? 36px : 0px; text: "· " + tip; font-size: 12px; color: Theme.ink; wrap: word-wrap; overflow: elide; vertical-alignment: center; }
                                 if App.tips.length > 5: Text { text: "…共 " + App.tips.length + " 則提示,這裡只列前 5 則"; font-size: 12px; color: Theme.dim; }
                             }
                         }

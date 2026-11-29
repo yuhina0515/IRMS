@@ -183,7 +183,7 @@ export component PageHead inherits HorizontalLayout {
     spacing: 10px;
     VerticalLayout {
         horizontal-stretch: 1;
-        Text { text: root.title; font-size: 26px; font-weight: 700; color: Theme.ink; }
+        Text { text: root.title; font-size: 26px; font-weight: 700; color: Theme.ink; overflow: elide; }
         Text { text: root.sub; font-size: 13px; color: Theme.dim; }
     }
     @children
