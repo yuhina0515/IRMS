@@ -524,11 +524,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let mut preferences = preferences::PreferenceStore::open(&store.location);
     let saved = preferences.loaded.clone();
     theme.set_style(int("--style").unwrap_or(saved.style).clamp(0, 2));
-    theme.set_night(if has("--day") {
-        false
-    } else {
-        has("--night") || saved.night
-    });
+    // --day / --night override the saved choice (including following Windows) for this run only.
+    theme.set_follow_system(!has("--day") && !has("--night") && saved.follow_system);
+    theme.set_manual_night(!has("--day") && (has("--night") || saved.night));
     app.set_pose_view(int("--pose").unwrap_or(saved.pose).clamp(0, 2));
     app.set_voice_enabled(if has("--no-voice") {
         false
@@ -1888,7 +1886,8 @@ fn preference_snapshot(ui: &MainWindow) -> preferences::Preferences {
     let id = app.get_active_action_id();
     preferences::Preferences {
         style: theme.get_style(),
-        night: theme.get_night(),
+        night: theme.get_manual_night(),
+        follow_system: theme.get_follow_system(),
         pose: app.get_pose_view(),
         voice_enabled: app.get_voice_enabled(),
         action_id: (!id.is_empty()).then(|| id.to_string()),
@@ -1945,7 +1944,8 @@ fn reset_preferences(ui: &MainWindow, s: &mut Sim) -> Result<(), String> {
     }
     let theme = ui.global::<Theme>();
     theme.set_style(value.style);
-    theme.set_night(value.night);
+    theme.set_manual_night(value.night);
+    theme.set_follow_system(value.follow_system);
     app.set_pose_view(value.pose);
     app.set_voice_enabled(value.voice_enabled);
     app.set_action_index(selected.map_or(-1, |i| i as i32));

@@ -10,7 +10,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub struct Preferences {
     pub version: u32,
     pub style: i32,
+    /// Manual day/night choice; ignored while `follow_system` is on.
     pub night: bool,
+    /// Follow the Windows light/dark setting. Default for new installs.
+    pub follow_system: bool,
     pub pose: i32,
     pub voice_enabled: bool,
     pub action_id: Option<String>,
@@ -27,6 +30,7 @@ impl Default for Preferences {
             version: 1,
             style: 1,
             night: false,
+            follow_system: true,
             pose: 0,
             voice_enabled: true,
             action_id: None,
@@ -102,8 +106,15 @@ impl PreferenceStore {
                 if envelope.get("version").and_then(|v| v.as_u64()) != Some(1) {
                     return Err("缺少或不支援的偏好檔版本".into());
                 }
-                let value: Preferences =
+                // Files written before the setting always stored `night`, so a chosen day cannot be
+                // told from the old default. Keep what the user has been seeing in both cases.
+                let manual_before_follow =
+                    envelope.get("followSystem").is_none() && envelope.get("night").is_some();
+                let mut value: Preferences =
                     serde_json::from_value(envelope).map_err(|e| e.to_string())?;
+                if manual_before_follow {
+                    value.follow_system = false;
+                }
                 Ok(value.normalized())
             })();
             match read {
@@ -149,7 +160,13 @@ impl PreferenceStore {
             };
         }
         merge!(style);
-        merge!(night);
+        // One choice in the UI: saved together so a run-local --day/--night cannot split them.
+        if current.night != self.observed.night
+            || current.follow_system != self.observed.follow_system
+        {
+            self.candidate.night = current.night;
+            self.candidate.follow_system = current.follow_system;
+        }
         merge!(pose);
         merge!(voice_enabled);
         merge!(telemetry_on);
@@ -287,6 +304,73 @@ mod tests {
         store.observe(chosen.clone());
         store.flush(true).unwrap();
         assert_eq!(db.open().loaded, chosen);
+    }
+    fn loaded_from(json: &str) -> Preferences {
+        let db = TempDb::new();
+        let path = db.open().path.unwrap();
+        fs::write(&path, json).unwrap();
+        let store = db.open();
+        assert!(!store.blocked, "{}", store.status);
+        store.loaded.clone()
+    }
+    #[test]
+    fn new_installs_follow_the_system_theme() {
+        assert!(TempDb::new().open().loaded.follow_system);
+        assert!(loaded_from(r#"{"version":1,"style":1}"#).follow_system);
+    }
+    #[test]
+    fn files_from_before_follow_system_keep_their_day_or_night() {
+        for night in [false, true] {
+            let old = loaded_from(&format!(r#"{{"version":1,"style":1,"night":{night}}}"#));
+            assert!(!old.follow_system);
+            assert_eq!(old.night, night);
+        }
+    }
+    #[test]
+    fn the_theme_choice_survives_restarts_in_both_directions() {
+        let db = TempDb::new();
+        let mut store = db.open();
+        let manual = Preferences {
+            follow_system: false,
+            night: true,
+            ..Preferences::default()
+        };
+        store.observe(manual.clone());
+        store.flush(true).unwrap();
+        assert_eq!(db.open().loaded, manual);
+        store.observe(Preferences {
+            follow_system: true,
+            ..manual
+        });
+        store.flush(true).unwrap();
+        assert!(db.open().loaded.follow_system);
+    }
+    #[test]
+    fn a_run_local_night_switch_keeps_following_until_the_user_chooses() {
+        let db = TempDb::new();
+        let mut store = db.open();
+        let forced = Preferences {
+            follow_system: false,
+            night: true,
+            ..Preferences::default()
+        };
+        store.start_run(forced.clone(), false);
+        store.observe(Preferences {
+            pose: 1,
+            ..forced.clone()
+        });
+        store.flush(true).unwrap();
+        assert!(db.open().loaded.follow_system);
+        assert!(!db.open().loaded.night);
+        // Choosing day during that run is a real choice: manual, not the saved "follow".
+        store.observe(Preferences {
+            pose: 1,
+            night: false,
+            ..forced
+        });
+        store.flush(true).unwrap();
+        assert!(!db.open().loaded.follow_system);
+        assert!(!db.open().loaded.night);
     }
     #[test]
     fn the_module_auto_update_choice_defaults_on_and_is_remembered() {

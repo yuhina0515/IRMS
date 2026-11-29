@@ -520,11 +520,12 @@ export component SettingsView inherits VerticalLayout {
                     spacing: root.compact ? 8px : 14px;
                     Setting {
                         title: "日夜";
-                        sub: "夜間使用較暗的底色。";
+                        sub: "夜間使用較暗的底色;跟隨系統時依 Windows 的深淺色設定。";
                         HorizontalLayout {
                             spacing: 6px;
-                            VerticalLayout { alignment: center; Btn { text: "日間"; active: !Theme.night; clicked => { Theme.night = false; } } }
-                            VerticalLayout { alignment: center; Btn { text: "夜間"; active: Theme.night; clicked => { Theme.night = true; } } }
+                            VerticalLayout { alignment: center; Btn { text: "跟隨系統"; active: Theme.follow-system; clicked => { Theme.follow-system = true; } } }
+                            VerticalLayout { alignment: center; Btn { text: "日間"; active: !Theme.follow-system && !Theme.manual-night; clicked => { Theme.manual-night = false; Theme.follow-system = false; } } }
+                            VerticalLayout { alignment: center; Btn { text: "夜間"; active: !Theme.follow-system && Theme.manual-night; clicked => { Theme.manual-night = true; Theme.follow-system = false; } } }
                         }
                     }
                     Setting {

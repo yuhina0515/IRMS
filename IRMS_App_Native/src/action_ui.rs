@@ -248,13 +248,15 @@ pub fn exercise_crud_and_confirmation_flow(ui: &MainWindow) {
     assert!(!app.get_confirmation_open());
     assert!(!app.get_has_picked_action());
     assert_eq!(sim.borrow().store.sessions().unwrap().len(), 1);
-    ui.global::<super::Theme>().set_night(true);
+    ui.global::<super::Theme>().set_manual_night(true);
     app.invoke_request_reset_preferences();
     app.invoke_cancel_confirmation();
     assert!(ui.global::<super::Theme>().get_night());
     app.invoke_request_reset_preferences();
     app.invoke_confirm_mutation();
-    assert!(!ui.global::<super::Theme>().get_night());
+    // Reset returns to following the Windows theme and drops the manual night.
+    assert!(ui.global::<super::Theme>().get_follow_system());
+    assert!(!ui.global::<super::Theme>().get_manual_night());
     sim.borrow_mut().closing = true;
     app.invoke_new_action();
     assert!(!app.get_editor_open());

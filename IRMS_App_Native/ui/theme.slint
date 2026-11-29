@@ -1,8 +1,14 @@
 // Shared palette and small widgets. Palette index = style * 2 + (night ? 1 : 0).
 // Styles: 0 Workbook (v3 carry-over), 1 Calm companion (chosen 2026-11-16), 2 Dark studio.
+import { Palette } from "std-widgets.slint";
+
 export global Theme {
     in-out property <int> style: 1;
-    in-out property <bool> night: false;
+    // Day/night: either the Windows app theme (tracked live by the window backend) or a manual choice.
+    in-out property <bool> follow-system: false;
+    in-out property <bool> manual-night: false;
+    in property <bool> system-night: Palette.color-scheme == ColorScheme.dark;
+    out property <bool> night: root.follow-system ? root.system-night : root.manual-night;
     out property <int> idx: root.style * 2 + (root.night ? 1 : 0);
     // The dark studio style is dark in both modes, so brand marks key off this and not off `night`.
     out property <bool> dark: root.night || root.style == 2;
