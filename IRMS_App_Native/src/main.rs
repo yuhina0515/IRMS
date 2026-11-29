@@ -31,6 +31,7 @@ mod action_edit;
 mod action_ui;
 mod firmware_ui;
 mod instance;
+mod leg3d;
 mod module_ui;
 mod outputs;
 mod pipeline;
@@ -319,16 +320,6 @@ fn limb_path(knee_deg: f64, thigh_deg: f64) -> (String, (f64, f64)) {
     )
 }
 
-/// Three-quarter projection of a point (x forward, y up, z sideways, in leg-length units) to the stage.
-fn project(x: f64, y: f64, z: f64) -> (f64, f64) {
-    let (yaw, pitch) = (35f64.to_radians(), 18f64.to_radians());
-    let xr = x * yaw.cos() + z * yaw.sin();
-    let zr = -x * yaw.sin() + z * yaw.cos();
-    let yr = y * pitch.cos() - zr * pitch.sin();
-    let depth = 1.0 / (1.0 + 0.12 * (zr * pitch.cos() + y * pitch.sin()));
-    (150.0 + xr * 95.0 * depth, 250.0 - yr * 95.0 * depth)
-}
-
 /// Out-of-plane tilt of each calibrated segment, signed so that outward (away from the body) is
 /// positive on either leg: the raw roll reads positive outward on the left leg and negative on the
 /// right (`profile.roll_sign`, from `solve_profile`). 0 for a missing thigh frame.
@@ -343,67 +334,35 @@ fn outward_rolls(p: &irms_core::calibration::CalibrationProfile, tv: Vec3, sv: V
     )
 }
 
-/// Direction of a segment pointing down the leg, in stage space (x forward, y up, z sideways), from its
-/// forward tilt (pitch about the hinge) and its out-of-plane tilt (roll). Gravity sensing gives these two
-/// angles per segment; the heading about the vertical is not observable and is drawn facing forward.
-fn segment_dir(pitch_deg: f64, roll_deg: f64) -> (f64, f64, f64) {
-    let (p, r) = (pitch_deg.to_radians(), roll_deg.to_radians());
-    let d = (p.sin() * r.cos(), -p.cos() * r.cos(), r.sin());
-    let n = (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).sqrt().max(1e-9);
-    (d.0 / n, d.1 / n, d.2 / n)
-}
-
-/// 3D leg points (hip, knee, ankle, toe) from both segments' pitch and roll.
-fn leg3d_points(
-    knee_deg: f64,
-    thigh_deg: f64,
-    thigh_roll: f64,
-    shin_roll: f64,
-) -> [(f64, f64, f64); 4] {
-    let hip = (0.0, 2.1, 0.25);
-    let t = segment_dir(thigh_deg, thigh_roll);
-    let f = segment_dir(thigh_deg - knee_deg, shin_roll);
-    let knee = (hip.0 + 1.05 * t.0, hip.1 + 1.05 * t.1, hip.2 + 1.05 * t.2);
-    let ankle = (
-        knee.0 + 1.05 * f.0,
-        knee.1 + 1.05 * f.1,
-        knee.2 + 1.05 * f.2,
-    );
-    // The foot points forward, perpendicular to the shin within its sagittal tilt.
-    let fp = (thigh_deg - knee_deg).to_radians();
-    let toe = (
-        ankle.0 + 0.32 * fp.cos(),
-        ankle.1 + 0.32 * fp.sin(),
-        ankle.2,
-    );
-    [hip, knee, ankle, toe]
-}
-
-fn limb3d_path(knee_deg: f64, thigh_deg: f64, thigh_roll: f64, shin_roll: f64) -> String {
-    let mut s = String::new();
-    // pelvis bar across z, then the leg
-    let (ax, ay) = project(0.0, 2.1, -0.25);
-    let _ = write!(s, "M {ax:.1} {ay:.1} ");
-    for (x, y, z) in leg3d_points(knee_deg, thigh_deg, thigh_roll, shin_roll) {
-        let (px, py) = project(x, y, z);
-        let _ = write!(s, "L {px:.1} {py:.1} ");
+/// Pose view colors from the active theme. In the target zone the whole leg turns "good".
+fn pose_palette(ui: &MainWindow, in_zone: bool, fault: bool) -> leg3d::Palette {
+    let theme = ui.global::<Theme>();
+    let rgb = |c: slint::Color| (c.red(), c.green(), c.blue());
+    let mix = |a: leg3d::Rgb, b: leg3d::Rgb, t: f64| {
+        let m = |x: u8, y: u8| (f64::from(x) + (f64::from(y) - f64::from(x)) * t).round() as u8;
+        (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+    };
+    let (dim, surface) = (rgb(theme.get_dim()), rgb(theme.get_surface()));
+    let (accent, good) = (rgb(theme.get_accent()), rgb(theme.get_good()));
+    // Neutral limbs outside the zone, so turning "good" is unmistakable in every theme.
+    let limb = if in_zone {
+        good
+    } else {
+        mix(dim, surface, 0.2)
+    };
+    leg3d::Palette {
+        grid: rgb(theme.get_border()),
+        thigh: limb,
+        shin: mix(limb, surface, 0.22),
+        joint: mix(dim, surface, 0.15),
+        knee: if fault {
+            rgb(theme.get_danger())
+        } else if in_zone {
+            good
+        } else {
+            accent
+        },
     }
-    s
-}
-
-fn grid3d_path() -> String {
-    let mut s = String::new();
-    for i in -3..=3 {
-        let v = i as f64 * 0.5;
-        let (a, b) = (project(v, 0.0, -1.5), project(v, 0.0, 1.5));
-        let (c, d) = (project(-1.5, 0.0, v), project(1.5, 0.0, v));
-        let _ = write!(
-            s,
-            "M {:.1} {:.1} L {:.1} {:.1} M {:.1} {:.1} L {:.1} {:.1} ",
-            a.0, a.1, b.0, b.1, c.0, c.1, d.0, d.1
-        );
-    }
-    s
 }
 
 fn arg_value(args: &[String], name: &str) -> Option<String> {
@@ -581,7 +540,6 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     preferences.start_run(preference_snapshot(&ui), int("--action").is_none());
     range_ui::refresh(&app, &store).map_err(slint::PlatformError::Other)?;
-    live.set_grid3d_path(grid3d_path().into());
 
     // `shown` follows the search box.
     let actions = Rc::new(VecModel::from(
@@ -1019,6 +977,10 @@ fn main() -> Result<(), slint::PlatformError> {
     // `repaint-nudge` in app.slint.
     let mut was_minimized = false;
     let mut restore_nudges = 0u8;
+    // 3D pose: the shown angles ease toward the latest ones; redrawn only when the picture changes.
+    let mut eased = [0.0_f64; 4];
+    let mut drawn: Option<(leg3d::Scene, u32)> = None;
+
     let timer = Timer::default();
     timer.start(
         TimerMode::Repeated,
@@ -1441,23 +1403,56 @@ fn main() -> Result<(), slint::PlatformError> {
                 live.set_limb_path(path.into());
                 live.set_knee_x(kx as f32);
                 live.set_knee_y(ky as f32);
-                live.set_limb3d_path(
-                limb3d_path(angle, thigh, s.last_thigh_roll, s.last_shin_roll).into(),
-            );
-            live.set_limb3d_note(
-                if let Some(p) = &s.profile {
-                    // Rounding then adding 0.0 turns a negative zero into zero ("-0°" on a still leg).
+                if app.get_pose_view() == 1 {
+                    let show_roll = live.get_show_roll();
+                    let calibrated = s.profile.is_some();
+                    // A sensor fault freezes the pose instead of following bad samples.
+                    if hw_error.is_none() {
+                        let roll = |v: f64| if show_roll { v } else { 0.0 };
+                        let target =
+                            [angle, thigh, roll(s.last_thigh_roll), roll(s.last_shin_roll)];
+                        let k = 1.0 - 0.7_f64.powf(dt * 60.0);
+                        for (now, to) in eased.iter_mut().zip(target) {
+                            *now += (to - *now) * k;
+                            if (to - *now).abs() < 0.1 {
+                                *now = to;
+                            }
+                        }
+                    }
+                    let in_zone = s.running && phase == EnginePhase::Holding;
+                    let scene = leg3d::Scene {
+                        points: leg3d::leg3d_points(eased[0], eased[1], eased[2], eased[3]),
+                        camera: leg3d::Camera {
+                            yaw_deg: f64::from(live.get_cam_yaw()),
+                            pitch_deg: f64::from(live.get_cam_pitch()),
+                            zoom: f64::from(live.get_cam_zoom()),
+                        },
+                        palette: pose_palette(&ui, in_zone, hw_error.is_some()),
+                    };
+                    let side = (leg3d::STAGE as f32 * ui.window().scale_factor()).round() as u32;
+                    if drawn != Some((scene, side)) {
+                        live.set_leg3d_image(leg3d::render(&scene, side));
+                        drawn = Some((scene, side));
+                    }
                     let deg = |v: f64| format!("{}°", v.round() + 0.0);
-                    format!(
-                        "3D 姿態 · 膝 {angle:.0}° · 大腿外展 {} · 小腿側向 {}",
-                        if p.limbs.thigh.is_some() { deg(s.last_thigh_roll) } else { "—".into() },
-                        deg(s.last_shin_roll)
-                    )
-                } else {
-                    "3D 姿態需要先完成校準(目前只有前後角度)".into()
+                    live.set_limb3d_note(
+                        if !calibrated {
+                            "3D 姿態需要先完成校準(目前只有前後角度)".into()
+                        } else if !show_roll {
+                            format!("膝 {angle:.0}° · 只顯示前後彎曲")
+                        } else {
+                            let thigh_text = match &s.profile {
+                                Some(p) if p.limbs.thigh.is_some() => deg(s.last_thigh_roll),
+                                _ => "—".into(),
+                            };
+                            format!(
+                                "佩戴診斷 · 大腿側向 {thigh_text} · 小腿側向 {}(非解剖角度)",
+                                deg(s.last_shin_roll)
+                            )
+                        }
+                        .into(),
+                    );
                 }
-                .into(),
-            );
                 live.set_chart_path(
                     chart_path(&s.buf, live.get_chart_w() as f64, live.get_chart_h() as f64).into(),
                 );
@@ -2306,6 +2301,7 @@ fn accept_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::leg3d::{leg3d_points, segment_dir};
     use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
     use slint::platform::{Platform, WindowAdapter};
 
