@@ -1,10 +1,12 @@
 ---
 tags: [irms, native, hardware, acceptance, checklist]
-summary: Device session 1 with native v1.3.0-beta.14 (about 1.5 h) - smoke run, CSV in Excel (#20), renderer and IME (#21), hook-and-loop strap slip measurement. Replaces the beta.6 checklist.
+summary: Device session 1 with native v1.3.0-beta.15 (about 1.5 h) - smoke run, CSV in Excel (#20), renderer and IME (#21), hook-and-loop strap slip measurement, stomp check. Replaces the beta.6 checklist.
 date: 2026-11-27
 ---
 
-# Native beta.14: device session 1
+# Native beta.15: device session 1
+
+Updated 2026-11-29 from beta.14 (the file name keeps the old number so links stay valid).
 
 Replaces [[2026-11-17-native-device-acceptance-checklist]]. Laptop with Bluetooth On, ESP32 powered (USB is fine),
 hook-and-loop straps as worn today. Mark each step PASS / FAIL with a screenshot or the on-screen text, and write down
@@ -12,8 +14,8 @@ the clock time. On a FAIL, note it, continue with the steps that do not depend o
 
 ## 0. Prepare (5 min)
 
-1. 設定 → 軟體與韌體: the version is `1.3.0-beta.14`. If not, press 檢查更新, or install
-   `IRMS_1.3.0-beta.14_x64-setup.exe` from the release page.
+1. 設定 → 軟體與韌體: the version is `1.3.0-beta.15` or newer. If not, press 檢查更新, or install
+   `IRMS_1.3.0-beta.15_x64-setup.exe` from the release page.
 2. 設定 → 資料與隱私: turn telemetry **on** before connecting. The raw packets are what the slip numbers are
    computed from afterwards.
 
@@ -71,8 +73,14 @@ $env:SLINT_BACKEND = 'winit-femtovg'
 Look at all five tabs, minimise and restore once, note any blank or black area. Note memory and CPU from Task Manager.
 Close it, start IRMS from the shortcut (software renderer, the default) and note the same two numbers.
 
+## 5. Stomp check (5 min)
+
+Needs firmware newer than `1.0.1-beta.3` ([IRMS-Firmware#3](https://github.com/yuhina0515/IRMS-Firmware/pull/3));
+write down the version shown in 設定. Calibrate, stand still, stomp 10 times, stand still. Pass: the knee angle in
+the 5-second trend stays close to the standing value during the stomps and no repetition is counted.
+
 ## Report back
 
 The filled table, FAIL screenshots, the Excel screenshot, and the date and rough start time (to find the telemetry run).
 
-Not in this session: goniometer comparison (#23) and thresholds (#22) are session 2; firmware OTA (#19) is optional.
+Not in this session: goniometer comparison (#23) and thresholds (#22) are session 2; firmware OTA (#19) already passed on the bench (2026-11-28).
