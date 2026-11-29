@@ -32,35 +32,67 @@ component ConnMark inherits Rectangle {
     }
 }
 
+// A yes/no option, drawn so it cannot be mistaken for one choice of a button group.
+component CheckRow inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled;
+    spacing: 10px;
+    alignment: start;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 20px; height: 20px; border-radius: 4px;
+            background: root.checked ? Theme.accent : transparent;
+            border-width: 2px; border-color: root.checked ? Theme.accent : Theme.edge;
+            if root.checked: Path {
+                width: 20px; height: 20px; viewbox-width: 30; viewbox-height: 30;
+                commands: "M 7 15.5 L 13 21.5 L 23 9.5";
+                stroke: Theme.on-accent; stroke-width: 2.5px; fill: transparent;
+            }
+            TouchArea { clicked => { root.toggled(); } }
+        }
+    }
+    Rectangle {
+        width: label.preferred-width;
+        min-height: 28px;
+        label := Text { text: root.text; font-size: 14px; color: Theme.ink; vertical-alignment: center; }
+        TouchArea { clicked => { root.toggled(); } }
+    }
+}
+
 component Wizard inherits Rectangle {
     background: #000000.with-alpha(0.45);
     TouchArea { }
     Card {
-        width: 620px; height: 480px;
+        width: 640px; height: 500px;
         VerticalLayout {
-            padding: 26px; spacing: 12px;
+            padding: 22px; spacing: 10px;
             HorizontalLayout {
-                Text { text: "校準精靈"; font-size: 13px; color: Theme.dim; horizontal-stretch: 1; }
-                Text { text: App.wizard-label; font-size: 13px; color: Theme.dim; }
+                spacing: 8px;
+                LogoMark { size: 24px; }
+                Text { text: "校準精靈"; font-size: 13px; color: Theme.dim; horizontal-stretch: 1; vertical-alignment: center; }
+                if App.wizard-label != "": Chip { text: App.wizard-label; tone: Theme.ink; }
             }
             Text { text: App.wizard-title; font-size: 22px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
             if App.wizard-body != "": Text { text: App.wizard-body; font-size: 15px; color: Theme.dim; wrap: word-wrap; }
 
-            // Prepare: leg, preset, reference kind and posture.
+            // Prepare: what to do first (it decides whether the leg applies), then leg and posture.
             if App.wizard-page == 0: VerticalLayout {
-                spacing: 12px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text { text: "穿戴的腿"; font-size: 14px; color: Theme.dim; vertical-alignment: center; width: 90px; }
-                    Btn { text: "左腿"; active: App.wizard-side == 0; enabled: App.wizard-preset != 2; clicked => { App.wizard-set-side(0); } }
-                    Btn { text: "右腿"; active: App.wizard-side == 1; enabled: App.wizard-preset != 2; clicked => { App.wizard-set-side(1); } }
-                }
+                spacing: 8px;
                 HorizontalLayout {
                     spacing: 8px;
                     Text { text: "內容"; font-size: 14px; color: Theme.dim; vertical-alignment: center; width: 90px; }
                     Btn { text: "校準"; active: App.wizard-preset == 0; clicked => { App.wizard-set-preset(0); } }
                     Btn { text: "活動度量測"; active: App.wizard-preset == 1; clicked => { App.wizard-set-preset(1); } }
                     Btn { text: "快速歸零"; active: App.wizard-preset == 2; clicked => { App.wizard-set-preset(2); } }
+                }
+                if App.wizard-preset == 2 && !App.wizard-has-stored: Notice { text: "沒有可沿用的校準,請先完成一次完整校準。"; kind: 2; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "穿戴的腿"; font-size: 14px; color: Theme.dim; vertical-alignment: center; width: 90px; }
+                    Btn { text: "左腿"; active: App.wizard-side == 0; enabled: App.wizard-preset != 2; clicked => { App.wizard-set-side(0); } }
+                    Btn { text: "右腿"; active: App.wizard-side == 1; enabled: App.wizard-preset != 2; clicked => { App.wizard-set-side(1); } }
                 }
                 if App.wizard-preset != 2: HorizontalLayout {
                     spacing: 8px;
@@ -74,41 +106,55 @@ component Wizard inherits Rectangle {
                     Rectangle { width: 90px; }
                     Btn { text: "坐姿(膝彎90°)"; active: App.wizard-posture == 3; clicked => { App.wizard-set-posture(3); } }
                     Btn { text: "其他姿勢"; active: App.wizard-posture == 4; clicked => { App.wizard-set-posture(4); } }
-                    Btn { text: "無法完全伸直"; active: App.wizard-neutral; clicked => { App.wizard-set-neutral(!App.wizard-neutral); } }
                 }
-                if App.wizard-preset == 1: Text { text: "髖部動作只用大腿感測器,量到的是大腿相對自然站姿的傾斜;請保持軀幹不動。外展的可信度低於前後方向。"; font-size: 12px; color: Theme.dim; wrap: word-wrap; }
-                if App.wizard-preset == 2 && !App.wizard-has-stored: Text { text: "沒有可沿用的校準,請先完成一次完整校準。"; font-size: 13px; color: Theme.danger; wrap: word-wrap; }
+                if App.wizard-preset != 2: HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { width: 90px; }
+                    CheckRow { text: "無法完全伸直"; checked: App.wizard-neutral; toggled => { App.wizard-set-neutral(!App.wizard-neutral); } }
+                }
+                if App.wizard-preset == 1: Notice { text: "髖部動作只用大腿感測器,量到的是大腿相對自然站姿的傾斜;請保持軀幹不動。外展的可信度低於前後方向。"; kind: 0; font-size: 12px; }
             }
 
             // Capture pages.
-            if App.wizard-page == 1 || App.wizard-page == 2: VerticalLayout {
-                spacing: 12px;
-                Rectangle {
-                    height: 10px; border-radius: 5px; background: Theme.raised;
-                    Rectangle { x: 0; width: parent.width * App.wizard-progress; height: parent.height; border-radius: 5px; background: App.wizard-tone == 2 ? Theme.danger : Theme.good; }
-                }
-                Text {
-                    text: App.wizard-status;
-                    font-size: 13px; wrap: word-wrap;
-                    color: App.wizard-tone == 1 ? Theme.good : App.wizard-tone == 2 ? Theme.danger : Theme.dim;
+            if App.wizard-page == 1 || App.wizard-page == 2: Rectangle {
+                vertical-stretch: 0;
+                background: Theme.raised; border-radius: min(Theme.radius, 12px);
+                VerticalLayout {
+                    padding: 14px; spacing: 12px; alignment: start;
+                    Rectangle {
+                        height: 10px; border-radius: 5px; background: Theme.surface;
+                        Rectangle { x: 0; width: parent.width * App.wizard-progress; height: parent.height; border-radius: 5px; background: App.wizard-tone == 2 ? Theme.danger : Theme.good; }
+                    }
+                    if App.wizard-status != "": Notice { text: App.wizard-status; kind: App.wizard-tone; }
                 }
             }
 
             // Review: what was solved, per movement, and the optional range-of-motion record.
             if App.wizard-page == 3: VerticalLayout {
-                spacing: 10px;
-                Text { text: App.wizard-result; font-size: 14px; color: App.wizard-tone == 2 ? Theme.danger : Theme.ink; wrap: word-wrap; }
-                if App.wizard-can-save-mobility: Btn { text: App.wizard-save-mobility ? "✔ 記錄這次活動度" : "不記錄這次活動度"; active: App.wizard-save-mobility; clicked => { App.wizard-toggle-save(); } }
-                if App.wizard-status != "": Text { text: App.wizard-status; font-size: 13px; color: Theme.danger; wrap: word-wrap; }
+                spacing: 8px;
+                if App.wizard-result != "": Rectangle {
+                    background: Theme.raised; border-radius: min(Theme.radius, 12px);
+                    VerticalLayout {
+                        padding: 12px;
+                        Text { text: App.wizard-result; font-size: 14px; color: App.wizard-tone == 2 ? Theme.danger : Theme.ink; wrap: word-wrap; }
+                    }
+                }
+                if App.wizard-can-save-mobility: CheckRow { text: App.wizard-save-mobility ? "記錄這次活動度" : "不記錄這次活動度"; checked: App.wizard-save-mobility; toggled => { App.wizard-toggle-save(); } }
+                if App.wizard-status != "": Notice { text: App.wizard-status; kind: 2; }
             }
             Rectangle { vertical-stretch: 1; }
+            // Go-back and redo controls, kept apart from the forward action.
+            if App.wizard-page == 3 || (App.wizard-page == 2 && App.wizard-preset != 2): HorizontalLayout {
+                spacing: 10px; alignment: start;
+                Btn { text: "重新捕捉零位"; min-height: 34px; enabled: !App.wizard-busy; clicked => { App.wizard-recapture(); } }
+                if App.wizard-page == 3 && App.wizard-can-redo: Btn { text: "重做動作"; min-height: 34px; clicked => { App.wizard-redo(); } }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
             HorizontalLayout {
                 spacing: 10px;
                 Btn { text: "取消"; enabled: !App.wizard-busy; clicked => { App.wizard-cancel(); } }
-                if App.wizard-page == 2 && App.wizard-can-skip: Btn { text: "略過"; clicked => { App.wizard-skip(); } }
-                if App.wizard-page == 3 || (App.wizard-page == 2 && App.wizard-preset != 2): Btn { text: "重新捕捉零位"; enabled: !App.wizard-busy; clicked => { App.wizard-recapture(); } }
-                if App.wizard-page == 3 && App.wizard-can-redo: Btn { text: "重做動作"; clicked => { App.wizard-redo(); } }
                 Rectangle { horizontal-stretch: 1; }
+                if App.wizard-page == 2 && App.wizard-can-skip: Btn { text: "略過"; clicked => { App.wizard-skip(); } }
                 if App.wizard-page == 0: Btn { text: "開始"; primary: true; enabled: App.wizard-can-begin; clicked => { App.wizard-begin(); } }
                 if (App.wizard-page == 1 || App.wizard-page == 2) && !App.wizard-step-done: Btn {
                     text: App.wizard-busy ? "擷取中…" : "開始擷取 (" + round(App.wizard-seconds) + " 秒)";
@@ -126,27 +172,37 @@ component WearingCheck inherits Rectangle {
     background: #000000.with-alpha(0.45);
     TouchArea { }
     Card {
-        width: 560px; height: 360px;
+        width: 580px; height: 380px;
         VerticalLayout {
-            padding: 26px; spacing: 12px;
+            padding: 24px; spacing: 10px;
             Text { text: "療程前"; font-size: 13px; color: Theme.dim; }
             Text { text: "穿戴檢查"; font-size: 22px; font-weight: 700; color: Theme.ink; }
-            Text { text: App.wearing-body; font-size: 15px; color: App.wearing-verdict >= 4 ? Theme.danger : App.wearing-verdict == 1 ? Theme.good : Theme.dim; wrap: word-wrap; }
-            if App.wearing-note != "": Text { text: App.wearing-note; font-size: 13px; color: Theme.danger; wrap: word-wrap; }
+            // Result box: symbol and tint follow the verdict, the wording stays in the body text.
+            Notice {
+                text: App.wearing-body; font-size: 15px;
+                kind: App.wearing-verdict >= 4 ? 2 : App.wearing-verdict >= 2 ? 3 : App.wearing-verdict == 1 ? 1 : 0;
+            }
+            if App.wearing-note != "": Notice { text: App.wearing-note; kind: 2; }
             if App.wearing-page == 1: Rectangle {
                 height: 10px; border-radius: 5px; background: Theme.raised;
                 Rectangle { x: 0; width: parent.width * App.wearing-progress; height: parent.height; border-radius: 5px; background: Theme.good; }
             }
             Rectangle { vertical-stretch: 1; }
+            Rectangle { height: 1px; background: Theme.border; }
+            // Safe action on the right; starting despite the verdict is a quiet button on the left.
             HorizontalLayout {
                 spacing: 10px;
                 Btn { text: "取消"; clicked => { App.wearing-cancel(); } }
-                if App.wearing-page == 2 && App.wearing-verdict >= 4: Btn { text: "重新校準"; clicked => { App.wearing-recalibrate(); } }
-                if App.wearing-page == 2 && App.wearing-verdict >= 2: Btn { text: "再檢查一次"; clicked => { App.wearing-retry(); } }
+                if App.wearing-page == 2 && App.wearing-verdict >= 2: Btn {
+                    text: App.wearing-verdict == 3 ? "不歸零直接開始" : "仍要開始";
+                    quiet: true; destructive: App.wearing-verdict >= 4; ink: Theme.warn;
+                    clicked => { App.wearing-start-anyway(); }
+                }
                 Rectangle { horizontal-stretch: 1; }
                 if App.wearing-page == 0: Btn { text: "開始檢查"; primary: true; clicked => { App.wearing-begin(); } }
+                if App.wearing-page == 2 && App.wearing-verdict >= 2: Btn { text: "再檢查一次"; primary: App.wearing-verdict == 2; clicked => { App.wearing-retry(); } }
                 if App.wearing-page == 2 && App.wearing-verdict == 3: Btn { text: "歸零並開始"; primary: true; clicked => { App.wearing-rezero(); } }
-                if App.wearing-page == 2 && App.wearing-verdict >= 2: Btn { text: App.wearing-verdict == 3 ? "不歸零直接開始" : "仍要開始"; clicked => { App.wearing-start-anyway(); } }
+                if App.wearing-page == 2 && App.wearing-verdict >= 4: Btn { text: "重新校準"; primary: true; clicked => { App.wearing-recalibrate(); } }
             }
         }
     }
