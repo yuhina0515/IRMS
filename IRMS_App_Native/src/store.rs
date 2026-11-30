@@ -52,7 +52,7 @@ pub fn tauri_db_path() -> Option<PathBuf> {
     )
 }
 
-fn default_path() -> Option<PathBuf> {
+pub fn default_path() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     Some(
         PathBuf::from(base)
@@ -299,6 +299,10 @@ impl Store {
         mobility: Option<&MobilityRecordInput>,
     ) -> Result<bool, String> {
         self.allow_mutation()?;
+        #[cfg(test)]
+        if self.fail_mutation_snapshot.replace(false) {
+            return Err("injected failure".into());
+        }
         let json = serde_json::to_string(profile).map_err(|e| e.to_string())?;
         calibration_repo::add(
             &mut self.conn,

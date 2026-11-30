@@ -301,6 +301,7 @@ export global App {
     callback wizard-apply();
     callback wizard-cancel();
     in property <string> import-notice;
+    in property <string> error-log-note;      // where the raw error detail is kept (error_text.rs)
     in property <string> firmware-status;
     callback firmware-check();
     // firmware update over BLE (firmware_ui.rs): 0 idle 1 downloading 2 starting 3 transferring 4 finalizing 5 done 6 error

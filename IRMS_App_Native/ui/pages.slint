@@ -664,7 +664,7 @@ export component SettingsView inherits VerticalLayout {
                 if root.tab == 5: VerticalLayout {
                     spacing: 14px;
                     if App.import-notice != "": Notice { text: App.import-notice; kind: 1; }
-                    Setting { title: "本機紀錄"; sub: "療程儲存在原生測試版的獨立資料庫,重新開啟後仍保留;不會讀寫 Tauri 版資料庫。"; VerticalLayout { alignment: center; Chip { text: "本機儲存"; tone: Theme.good; } } }
+                    Setting { title: "本機紀錄"; sub: "療程儲存在原生測試版的獨立資料庫,重新開啟後仍保留;不會讀寫 Tauri 版資料庫。" + (App.error-log-note == "" ? "" : "\n" + App.error-log-note); VerticalLayout { alignment: center; Chip { text: "本機儲存"; tone: Theme.good; } } }
                     Rectangle { height: 1px; background: Theme.border; }
                     // Disclosure first, then the choice; neither option is pushed as the primary one.
                     Rectangle {

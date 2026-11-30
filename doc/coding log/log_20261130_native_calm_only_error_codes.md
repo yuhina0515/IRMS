@@ -23,7 +23,9 @@ date: 2026-11-30
 - Covered: connect, reconnect (now keeps the last attempt's cause), device commands and disconnect,
   sensor faults, firmware check and OTA, program update, content packs, storage, preferences, CSV export,
   live share and the telemetry status line.
-- Raw detail goes to stderr, once per distinct message. `IRMS_Core` is unchanged, so what telemetry
+- Raw detail goes to stderr and to `irms-errors.log` next to the database, once per distinct message
+  (256 KiB, one rotated copy `.1`, never uploaded, nothing for `--db :memory:`). Settings -> data and
+  privacy shows where it is. `IRMS_Core` is unchanged, so what telemetry
   records is unchanged; the live snapshot still carries the raw fault string.
 - The coaching band grows when its message needs two lines.
 
@@ -35,7 +37,19 @@ date: 2026-11-30
   the display settings page. Errors were injected with a temporary, uncommitted startup hook.
 - Not checked: no Bluetooth or device run; the Tauri crate was not rebuilt (the core did not change).
 
+## Review fixes (same day)
+
+- Loose needles (such as the word for "missing") gave file-error advice to unrelated causes. Every message
+  the app and core write now has its own rule, checked by a table test.
+- The "turn telemetry on first" instruction passes through unchanged.
+- The first cause of a composed message is classified before the cleanup failure appended to it.
+- The corrupt-database message names the file.
+- A failed slip-correction save was cleared right after being shown.
+- After these: native 94 passed, 1 ignored; core 236 passed, 6 ignored; fmt and clippy clean. Rendered the
+  data and privacy page at 1024x680, and opened a deliberately corrupt scratch database to see the log
+  written.
+
 ## Left alone
 
 - The Tauri app still shows the core's connect text, raw part included.
-- Release builds have no console, so the stderr detail is only visible when stderr is redirected.
+- No log file when the database is refused for being the Tauri one, so that folder stays untouched.

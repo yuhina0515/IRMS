@@ -494,10 +494,20 @@ fn main() -> Result<(), slint::PlatformError> {
     let mut store = match Store::open(arg_value(&args, "--db")) {
         Ok(store) => store,
         Err(error) => {
+            // The log goes next to the database, except next to the Tauri app's, which stays untouched.
+            if !error.contains("requires a separate database") {
+                let path = arg_value(&args, "--db")
+                    .or_else(|| store::default_path().map(|p| p.display().to_string()));
+                if let Some(path) = path {
+                    error_text::set_database(&path);
+                }
+            }
             storage_error(&ui, error);
             return ui.run();
         }
     };
+    error_text::set_database(&store.location);
+    app.set_error_log_note(error_text::log_note().into());
     // First launch after the update from the Tauri app: bring its records over (default store only).
     let mut import_notice = String::new();
     if arg_value(&args, "--db").is_none() {
@@ -2059,6 +2069,7 @@ fn start_auto_reconnect_with(host: &NativeHost, attempts: u32, gap: Duration) {
                     if message.contains(irms_core::ble_lifecycle::CANCELLED) || !current() {
                         return;
                     }
+                    error_text::log(Op::Connect, &message);
                     last_error = message;
                     if attempt < attempts {
                         tokio::time::sleep(gap).await;
@@ -2202,15 +2213,15 @@ fn finish_session_with_notice(
             outputs.saved(s.reps, s.voice_enabled);
         }
     }
-    if let Err(e) = store_slip_correction(s) {
-        let text = error_text::report(Op::Storage, &e.to_string());
-        ui.global::<App>()
-            .set_storage_error(format!("無法儲存自動修正後的校準:{text}").into());
-    }
     let app = ui.global::<App>();
     app.set_save_pending(false);
     app.set_session_locked(false);
+    // Clear the earlier message before the steps below, which may each set their own.
     app.set_storage_error("".into());
+    if let Err(e) = store_slip_correction(s) {
+        let text = error_text::report(Op::Storage, &e);
+        app.set_storage_error(format!("無法儲存自動修正後的校準:{text}").into());
+    }
     if let Err(e) = refresh_history(ui, &s.store, sessions) {
         storage_error(ui, e);
     }
@@ -2731,6 +2742,7 @@ mod tests {
         );
         action_ui::exercise_crud_and_confirmation_flow(&ui);
         range_ui::exercise_flow(&ui);
+        a_failed_slip_correction_save_stays_on_screen(&ui);
 
         // 穿戴檢查：與校準一致時直接開始療程；位置不同時留在檢查畫面，由使用者決定。
         let profile = s.profile.clone().unwrap();
@@ -2797,6 +2809,25 @@ mod tests {
             Some(&Verdict::TooFar)
         );
         assert!(!s.store.active());
+    }
+
+    /// Part of the window test above (one window per test process).
+    fn a_failed_slip_correction_save_stays_on_screen(ui: &MainWindow) {
+        let store = Store::open(Some(":memory:".into())).unwrap();
+        let actions = store.actions().unwrap();
+        let mut s = Sim::new(store, actions);
+        let cfg = action_config(&s.actions, 0, AngleLimits::default());
+        s.profile = Some(pipeline::auto_calibrate(&s.rig, &cfg).unwrap());
+        let calibration = serde_json::to_value(&s.profile).unwrap();
+        let action = s.actions[0].clone();
+        s.store
+            .start_session(&action, &AngleLimits::default(), calibration, true)
+            .unwrap();
+        s.slip_corrected = Some(20.0);
+        s.store.fail_next_mutation_snapshot();
+        assert!(finish_session(ui, &mut s, &VecModel::default()));
+        let shown = ui.global::<App>().get_storage_error();
+        assert!(shown.starts_with("無法儲存自動修正後的校準:"), "{shown}");
     }
 
     #[test]

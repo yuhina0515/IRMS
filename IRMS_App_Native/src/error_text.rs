@@ -1,10 +1,13 @@
 //! The one mapping from an error string to what the window shows: a plain sentence, what to do about
-//! it, and a short stable code. Raw library text never reaches the screen; `report` writes it to the
-//! log (stderr) instead. Telemetry is not touched here: the BLE layer records its own raw messages.
+//! it, and a short stable code. Raw library text never reaches the screen; `report` writes it to
+//! stderr and to a small local log file next to the database (never uploaded). Telemetry is not
+//! touched here: the BLE layer records its own raw messages.
 //!
 //! Codes are stable: people quote them when asking for help, so never reuse one for another cause.
 
 use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// What the app was doing, which decides the advice for causes the table below does not know.
@@ -83,6 +86,7 @@ const APP_NOTICES: &[&str] = &[
     "請先結束療程並完成儲存",
     "原生版資料庫已有資料,不匯入",
     "Tauri 版資料庫比這個版本新,不匯入",
+    "需先在「設定 → 資料與隱私」開啟即時遙測上傳,並等待資料開始上傳後再分享。",
 ];
 
 struct Rule {
@@ -230,9 +234,85 @@ const RULES: &[Rule] = &[
         "需要時請主機重新開始分享",
     ),
     rule(&["rate limited"], "E-SHR06", "操作太頻繁,伺服器暫時拒絕", "請等一分鐘再試"),
+    // Content packs: causes the module registry writes itself.
+    rule(
+        &["上一版也無法通過驗證"],
+        "E-MOD12",
+        "上一版套件也無法通過驗證",
+        "可在模組頁全部還原,改用內建內容",
+    ),
+    rule(
+        &["缺少簽章清單", "缺少清單簽章", "缺少檔案", "簽章清單沒有這個版本", "版本號不合法"],
+        "E-MOD08",
+        "已安裝的內容套件不完整或已損壞",
+        "程式會改用上一版或內建內容;可再按「檢查更新」",
+    ),
+    rule(
+        &["active.json 損毀"],
+        "E-MOD06",
+        "套件設定檔損毀,已改用內建內容",
+        "可再按「檢查更新」重新安裝",
+    ),
+    rule(
+        &["tips.json 的 schema", "這個版本不認得模組", "不支援的模組清單版本"],
+        "E-MOD03",
+        "這個程式版本還不支援新的內容套件格式",
+        "請先更新程式",
+    ),
+    rule(
+        &["tips.json 格式", "tips.json 的提示", "tips.json 含有", "套件缺少"],
+        "E-MOD05",
+        "內容套件的內容不正確,沒有啟用",
+        "這不是這台電腦的問題,請回報錯誤代碼",
+    ),
+    rule(
+        &["版本比本機已驗證的更舊"],
+        "E-MOD04",
+        "遠端清單比本機已驗證的版本舊,已拒絕使用",
+        "目前的內容不受影響;持續出現時請回報錯誤代碼",
+    ),
+    rule(&["沒有模組資料夾"], "E-MOD07", "這次執行不會保存內容套件", "請用一般方式啟動程式後再試"),
+    rule(&["清單中沒有可用的"], "E-MOD09", "清單裡已經沒有這個套件", "請重新按「檢查更新」"),
+    rule(&["拒絕降級"], "E-MOD10", "不會安裝比目前更舊的套件", "目前版本可以繼續使用,不需要處理"),
+    rule(&["已經安裝"], "E-MOD11", "這個版本已經安裝", "不需要處理"),
+    rule(&["不符合自動更新條件"], "E-MOD13", "這個套件目前不自動更新", "需要時可手動按「更新」"),
+    // Program and firmware releases.
+    rule(
+        &["不是官方發布頁面"],
+        "E-SIG02",
+        "下載位置不是官方發布頁面,已拒絕下載",
+        "請不要自行下載安裝,並回報錯誤代碼",
+    ),
+    rule(
+        &["正式版頻道收到測試版韌體"],
+        "E-FW01",
+        "正式版頻道出現測試版韌體,已拒絕更新",
+        "裝置不受影響,請等發布端修正",
+    ),
+    rule(
+        &["韌體版本在下載前已變更"],
+        "E-FW02",
+        "下載前發布站換了新版韌體",
+        "請按「檢查韌體」後再更新一次",
+    ),
+    rule(
+        &["沒有 Windows x64"],
+        "E-UPD01",
+        "這次發布沒有適用這台電腦的安裝程式",
+        "請等下一個版本",
+    ),
     // Verification of downloads and packs.
     rule(
-        &["簽章", "公鑰", "bad public key", "雜湊", "SHA-256", "MD5", "清單不符"],
+        &[
+            "簽章",
+            "公鑰",
+            "bad public key",
+            "雜湊",
+            "SHA-256",
+            "MD5",
+            "清單不符",
+            "缺少下載檔案",
+        ],
         "E-SIG01",
         "下載內容沒有通過安全驗證,已拒絕使用",
         "請稍後再試;持續發生時請回報錯誤代碼",
@@ -244,10 +324,40 @@ const RULES: &[Rule] = &[
         "請先更新程式",
     ),
     rule(
-        &["清單格式錯誤", "清單版本", "清單過大", "清單大小", "清單的", "清單項目", "格式錯誤"],
+        &[
+            "清單格式錯誤",
+            "清單版本號",
+            "清單的版本號",
+            "清單過大",
+            "清單大小不合理",
+            "清單項目不合法",
+            "大小異常",
+        ],
         "E-SRV01",
-        "發布站的資料格式不正確",
-        "請稍後再試;持續發生時請回報錯誤代碼",
+        "發布的資料不正確,已拒絕使用",
+        "這不是網路或這台電腦的問題,請回報錯誤代碼",
+    ),
+    // Addresses and limits of live share and telemetry.
+    rule(
+        &["伺服器網址"],
+        "E-NET03",
+        "伺服器網址無效",
+        "請檢查啟動參數 --telemetry-endpoint",
+    ),
+    rule(&["body too large"], "E-SHR07", "分享的資料超過大小上限", "請回報錯誤代碼"),
+    rule(&["分享已結束("], "E-SHR05", "分享已經結束", "需要時請主機重新開始分享"),
+    // Preferences.
+    rule(
+        &["偏好檔超過大小上限"],
+        "E-PREF01",
+        "偏好檔大小異常",
+        "可按「重設偏好」重建",
+    ),
+    rule(
+        &["不支援的偏好檔版本"],
+        "E-PREF02",
+        "偏好檔版本不支援,可能由較新的程式寫入",
+        "請更新程式;按「重設偏好」會覆蓋原設定",
     ),
     // Database.
     rule(
@@ -293,6 +403,25 @@ const RULES: &[Rule] = &[
         "找不到需要的檔案或資料夾",
         "請確認位置仍然存在後再試",
     ),
+    // Import from the Tauri app (after the file errors, which say more when they apply).
+    rule(
+        &["無法讀取 Tauri 版資料庫"],
+        "E-IMP01",
+        "讀不到 Tauri 版的資料庫",
+        "請關閉 Tauri 版程式後重新啟動本程式",
+    ),
+    rule(
+        &["無法升級 Tauri 版資料庫副本"],
+        "E-IMP02",
+        "無法轉換 Tauri 版的資料庫",
+        "Tauri 版資料沒有被更動,請回報錯誤代碼",
+    ),
+    rule(
+        &["匯入筆數不符"],
+        "E-IMP03",
+        "匯入的筆數和來源不一致,已取消匯入",
+        "Tauri 版資料沒有被更動,請回報錯誤代碼",
+    ),
     // Network.
     rule(
         &["伺服器回應", "發布站回應"],
@@ -307,7 +436,7 @@ const RULES: &[Rule] = &[
         "請確認網路連線後再試",
     ),
     rule(
-        &["寫入失敗", "無法寫入", "無法建立", "無法儲存", "無法讀取", "無法清除", "缺少"],
+        &["寫入失敗", "無法寫入", "無法建立模組", "無法建立暫存", "無法儲存安裝程式", "無法讀取安裝程式", "無法清除"],
         "E-FILE00",
         "檔案讀寫失敗",
         "請確認磁碟空間與資料夾權限後再試",
@@ -354,44 +483,146 @@ fn line(cause: &str, hint: &str, code: &str) -> String {
     format!("{cause}。{hint}(錯誤代碼 {code})")
 }
 
+/// The first cause inside a composed message: the BLE layer appends cleanup failures after it, and
+/// puts "cancelled" in front of whatever failed while cancelling.
+fn primary(raw: &str) -> &str {
+    let raw = raw
+        .strip_prefix(irms_core::ble_lifecycle::CANCELLED)
+        .and_then(|rest| rest.strip_prefix("; "))
+        .unwrap_or(raw);
+    ["; disconnect cleanup failed", "; stop_scan failed"]
+        .iter()
+        .filter_map(|marker| raw.find(marker))
+        .min()
+        .map_or(raw, |at| &raw[..at])
+}
+
+fn classify(op: Op, text: &str) -> Option<String> {
+    if let Some(value) = hresult(text) {
+        let (cause, hint) = hresult_text(op, value);
+        return Some(line(cause, hint, &format!("0x{value:08X}")));
+    }
+    RULES
+        .iter()
+        .find(|r| {
+            (!r.bluetooth_only || op.bluetooth()) && r.needles.iter().any(|n| text.contains(n))
+        })
+        .map(|r| line(r.cause, r.hint, r.code))
+}
+
 /// What to show for `raw`, an error met while doing `op`. Nothing of `raw` is copied into the result
 /// except a Windows HRESULT.
 pub fn describe(op: Op, raw: &str) -> String {
     if APP_NOTICES.contains(&raw) {
         return raw.to_string();
     }
-    if let Some(value) = hresult(raw) {
-        let (cause, hint) = hresult_text(op, value);
-        return line(cause, hint, &format!("0x{value:08X}"));
-    }
-    let hit = RULES.iter().find(|r| {
-        (!r.bluetooth_only || op.bluetooth()) && r.needles.iter().any(|n| raw.contains(n))
-    });
-    match hit {
-        Some(r) => line(r.cause, r.hint, r.code),
-        None => {
+    classify(op, primary(raw))
+        .or_else(|| classify(op, raw))
+        .unwrap_or_else(|| {
             let (code, cause, hint) = op.fallback();
             line(cause, hint, code)
+        })
+}
+
+/// The log and its one rotated copy each stay under this size.
+const LOG_LIMIT: u64 = 256 * 1024;
+const LOG_NAME: &str = "irms-errors.log";
+/// The database of this run; `None` until it is known, and for `--db :memory:`.
+static DATABASE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Tells the log where the database is. Until then, and for `:memory:`, nothing is written to disk.
+pub fn set_database(location: &str) {
+    let path = (location != ":memory:").then(|| PathBuf::from(location));
+    *DATABASE.lock().unwrap_or_else(|e| e.into_inner()) = path;
+}
+
+fn database() -> Option<PathBuf> {
+    DATABASE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn log_file(database: &Path) -> PathBuf {
+    database.with_file_name(LOG_NAME)
+}
+
+/// A path as shown on screen: under the local app data folder it starts with `%LOCALAPPDATA%`, which
+/// Explorer understands and which does not spell out the Windows account name.
+pub fn shown_path(path: &Path) -> String {
+    std::env::var_os("LOCALAPPDATA")
+        .and_then(|base| path.strip_prefix(base).ok())
+        .map_or_else(
+            || {
+                let text = path.display().to_string();
+                text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
+            },
+            |rest| format!(r"%LOCALAPPDATA%\{}", rest.display()),
+        )
+}
+
+/// Where to find the raw detail, for the settings page.
+pub fn log_note() -> String {
+    database().map_or_else(
+        || "這次執行不寫入錯誤紀錄檔。".into(),
+        |db| format!("錯誤詳情只記在本機,不會上傳:{}", shown_path(&log_file(&db))),
+    )
+}
+
+/// Appends one line, first moving a full log aside (replacing the previous copy). Failures are
+/// ignored: reporting an error must never raise another one.
+fn append(file: &Path, limit: u64, entry: &str) {
+    let size = std::fs::metadata(file).map_or(0, |m| m.len());
+    if size > 0 && size + entry.len() as u64 + 1 > limit {
+        let mut old = file.as_os_str().to_owned();
+        old.push(".1");
+        if std::fs::rename(file, old).is_err() {
+            return; // never grow past the limit
         }
+    }
+    if let Ok(mut out) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+    {
+        let _ = writeln!(out, "{entry}");
     }
 }
 
-/// `describe`, and writes the untouched detail to the log once per distinct message (some callers
-/// run on every UI tick).
-pub fn report(op: Op, raw: &str) -> String {
+/// Writes the untouched detail once per distinct message (some callers run on every UI tick).
+pub fn log(op: Op, raw: &str) {
     static SEEN: Mutex<Option<HashSet<(Op, String)>>> = Mutex::new(None);
-    let text = describe(op, raw);
-    if text != raw {
-        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-        let seen = seen.get_or_insert_with(HashSet::new);
-        if seen.len() >= 256 {
-            seen.clear();
-        }
-        if seen.insert((op, raw.to_string())) {
-            eprintln!("[error] {op:?}: {raw}");
-        }
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_with(HashSet::new);
+    if seen.len() >= 256 {
+        seen.clear();
     }
-    text
+    if !seen.insert((op, raw.to_string())) {
+        return;
+    }
+    eprintln!("[error] {op:?}: {raw}");
+    if let Some(db) = database() {
+        // One entry per line, and no single entry may fill the file.
+        let detail: String = raw.chars().take(8 * 1024).collect();
+        let detail = detail.replace(['\r', '\n'], " ");
+        let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        append(&log_file(&db), LOG_LIMIT, &format!("{at} {op:?}: {detail}"));
+    }
+}
+
+/// A corrupt database must be kept, so its message names the file.
+fn with_file(text: String, database: Option<&Path>) -> String {
+    match database {
+        Some(db) if text.ends_with("E-DB02)") => format!("{text}\n檔案:{}", shown_path(db)),
+        _ => text,
+    }
+}
+
+/// `describe`, with the detail logged.
+pub fn report(op: Op, raw: &str) -> String {
+    let text = describe(op, raw);
+    if text == raw {
+        return text;
+    }
+    log(op, raw);
+    with_file(text, database().as_deref())
 }
 
 /// A sensor fault as kept by the window: a device code such as `ERR:1`, or the reason no usable
@@ -404,6 +635,11 @@ pub fn sensor_fault(raw: &str) -> String {
     match raw {
         "無效的角度封包" => line("收到無法判讀的資料", CHECK, "E-SEN01"),
         "等待新的量測" => line("正在等待新的量測", CHECK, "E-SEN02"),
+        "缺少校準所需的重力向量" => line(
+            "收到的資料缺少校準需要的數值",
+            "請確認裝置韌體是最新版本,並檢查感測器接線後重新連線",
+            "E-SEN03",
+        ),
         _ => report(Op::Sensor, raw),
     }
 }
@@ -535,6 +771,218 @@ mod tests {
             assert!(!text.contains("Weird"));
             assert!(text.ends_with(&format!("(錯誤代碼 {code})")), "{text}");
         }
+    }
+
+    fn ends(op: Op, raw: &str, code: &str) {
+        let text = describe(op, raw);
+        clean(&text);
+        assert!(
+            text.ends_with(&format!("(錯誤代碼 {code})")),
+            "{raw}: {text}"
+        );
+    }
+
+    #[test]
+    fn a_missing_something_is_not_always_a_file_error() {
+        assert!(sensor_fault("缺少校準所需的重力向量").ends_with("(錯誤代碼 E-SEN03)"));
+        ends(Op::Preferences, "缺少或不支援的偏好檔版本", "E-PREF02");
+        ends(Op::Modules, "缺少檔案 tips.json: (os error 2)", "E-MOD08");
+        ends(
+            Op::Modules,
+            "缺少下載檔案 session-tips-1.0.0-tips.json",
+            "E-SIG01",
+        );
+        ends(Op::Modules, "套件缺少 tips.json", "E-MOD05");
+        ends(Op::Share, "無法建立分享(409)", "E-SHR00");
+    }
+
+    #[tokio::test]
+    async fn sharing_with_telemetry_off_keeps_the_instruction() {
+        let host = irms_core::share_session::Host::new(tokio::runtime::Handle::current());
+        host.start("https://example.invalid".into(), "run".into(), false);
+        let raw = host.state().error.expect("refused");
+        assert!(raw.contains("開啟即時遙測上傳"));
+        assert_eq!(describe(Op::Share, &raw), raw);
+    }
+
+    #[test]
+    fn every_message_the_app_writes_gets_advice_that_fits_it() {
+        use Op::*;
+        for (op, raw, code) in [
+            (
+                FirmwareCheck,
+                "最新韌體版本在下載前已變更,請重新檢查",
+                "E-FW02",
+            ),
+            (FirmwareCheck, "正式版頻道收到測試版韌體,拒絕更新", "E-FW01"),
+            (FirmwareCheck, "韌體清單簽章格式錯誤", "E-SIG01"),
+            (FirmwareCheck, "韌體清單簽章驗證失敗,拒絕更新", "E-SIG01"),
+            (FirmwareCheck, "韌體清單格式錯誤: x", "E-SRV01"),
+            (FirmwareCheck, "韌體清單版本號格式錯誤", "E-SRV01"),
+            (FirmwareCheck, "韌體清單大小不合理", "E-SRV01"),
+            (
+                FirmwareCheck,
+                "下載的韌體大小與清單不符,拒絕更新",
+                "E-SIG01",
+            ),
+            (
+                FirmwareCheck,
+                "下載的韌體 SHA-256 與清單不符,拒絕更新",
+                "E-SIG01",
+            ),
+            (
+                FirmwareCheck,
+                "下載的韌體 MD5 與清單不符,拒絕更新",
+                "E-SIG01",
+            ),
+            (FirmwareCheck, "無法連線到韌體發布站: x", "E-NET01"),
+            (FirmwareCheck, "韌體發布站回應 500", "E-NET02"),
+            (Update, "無法讀取安裝程式: x", "E-FILE00"),
+            (Update, "更新清單過大,拒絕處理", "E-SRV01"),
+            (Update, "更新清單格式錯誤: x", "E-SRV01"),
+            (Update, "更新清單的版本號無效", "E-SRV01"),
+            (Update, "更新清單沒有 Windows x64 的安裝程式", "E-UPD01"),
+            (
+                Update,
+                "更新清單的下載位置不是官方發布頁面,拒絕更新",
+                "E-SIG02",
+            ),
+            (Update, "下載位置不是官方發布頁面,拒絕更新", "E-SIG02"),
+            (Update, "簽章編碼錯誤: x", "E-SIG01"),
+            (Update, "公鑰無效: x", "E-SIG01"),
+            (Update, "安裝程式大小異常,拒絕下載", "E-SRV01"),
+            (Update, "下載失敗,伺服器回應 500", "E-NET02"),
+            (Update, "下載中斷: x", "E-NET01"),
+            (Update, "無法建立暫存資料夾: x", "E-FILE00"),
+            (Update, "無法儲存安裝程式: x", "E-FILE00"),
+            (Modules, "模組清單項目不合法(a): id", "E-SRV01"),
+            (
+                Modules,
+                "模組 a 的下載位置不是官方發布頁面,拒絕採用",
+                "E-SIG02",
+            ),
+            (Modules, "模組清單過大,拒絕處理", "E-SRV01"),
+            (Modules, "模組清單簽章驗證失敗,拒絕採用", "E-SIG01"),
+            (Modules, "模組清單格式錯誤: x", "E-SRV01"),
+            (Modules, "不支援的模組清單版本 2", "E-MOD03"),
+            (Modules, "tips.json 格式錯誤: x", "E-MOD05"),
+            (Modules, "tips.json 的 schema 2 不支援", "E-MOD03"),
+            (Modules, "tips.json 的提示數量不合理", "E-MOD05"),
+            (Modules, "tips.json 含有空白或過長的提示", "E-MOD05"),
+            (Modules, "這個版本不認得模組 a", "E-MOD03"),
+            (Modules, "1.0.0: active.json 損毀,改用內建內容", "E-MOD06"),
+            (Modules, "沒有模組資料夾", "E-MOD07"),
+            (Modules, "版本號不合法", "E-MOD08"),
+            (Modules, "缺少簽章清單: x", "E-MOD08"),
+            (Modules, "缺少清單簽章: x", "E-MOD08"),
+            (Modules, "簽章清單沒有這個版本", "E-MOD08"),
+            (Modules, "檔案 a 的雜湊與清單不符", "E-SIG01"),
+            (Modules, "套件整體雜湊與清單不符,拒絕安裝", "E-SIG01"),
+            (Modules, "需要較新的程式版本", "E-MOD02"),
+            (Modules, "套件格式比這個程式支援的更新", "E-MOD02"),
+            (Modules, "清單中沒有可用的 a", "E-MOD09"),
+            (Modules, "拒絕降級:a v1.0.0 比已安裝的 v2.0.0 舊", "E-MOD10"),
+            (Modules, "a v1.0.0 已經安裝", "E-MOD11"),
+            (Modules, "無法寫入模組: x", "E-FILE00"),
+            (Modules, "無法清除 a: x", "E-FILE00"),
+            (Modules, "上一版也無法通過驗證: 缺少檔案 a", "E-MOD12"),
+            (Modules, "a 目前不符合自動更新條件,略過", "E-MOD13"),
+            (
+                Modules,
+                "遠端模組清單中的 a 版本比本機已驗證的更舊,拒絕採用",
+                "E-MOD04",
+            ),
+            (Modules, "下載內容大小異常,拒絕處理", "E-SRV01"),
+            (Modules, "模組發布站回應 500", "E-NET02"),
+            (Ota, "裝置沒有確認收到資料,疑似藍牙連線 MTU 過小", "E-OTA07"),
+            (Ota, "藍牙連線 MTU 過小(裝置要求 128)", "E-OTA01"),
+            (Ota, "裝置回報空間不足,無法開始寫入新韌體", "E-OTA02"),
+            (Ota, "啟動參數格式錯誤(App 端 bug,不應該發生)", "E-OTA03"),
+            (Ota, "尚未送出 OTA:START 就收到 END", "E-OTA03"),
+            (Ota, "裝置已有進行中的更新,請先等待或中止", "E-OTA04"),
+            (
+                Ota,
+                "實際收到的位元組數與宣告的大小不符,更新已中止",
+                "E-OTA05",
+            ),
+            (Ota, "寫入 flash 失敗,更新已中止", "E-OTA06"),
+            (Ota, "裝置太久沒有收到資料,已中止更新;請重試", "E-OTA07"),
+            (Ota, "裝置剛更新完,正在確認新韌體;請等幾秒再試", "E-OTA08"),
+            (Ota, "裝置回報錯誤:X", "E-OTA10"),
+            (Ota, "裝置未連線", "E-BT09"),
+            (Share, "無法建立分享:伺服器回應不完整", "E-NET02"),
+            (Share, "分享已結束(500)", "E-SHR05"),
+            (Share, "無法加入(500)", "E-SHR00"),
+            (Share, "無法加入:伺服器網址必須使用 https", "E-NET03"),
+            (Share, "無法加入:無效的伺服器網址:x", "E-NET03"),
+            (Share, "無法建立分享:live share: body too large", "E-SHR07"),
+            (Storage, "無法讀取 Tauri 版資料庫:x", "E-IMP01"),
+            (Storage, "無法升級 Tauri 版資料庫副本:x", "E-IMP02"),
+            (Storage, "sessions:匯入筆數不符(2 → 1)", "E-IMP03"),
+            (Preferences, "偏好檔超過大小上限", "E-PREF01"),
+        ] {
+            ends(op, raw, code);
+        }
+    }
+
+    #[test]
+    fn the_first_cause_wins_over_an_hresult_from_the_cleanup() {
+        let cleanup = "; disconnect cleanup failed: Error { code: HRESULT(0x80000013) }";
+        ends(
+            Op::Connect,
+            &format!("Connect timed out after 10 s{cleanup}"),
+            "E-BT03",
+        );
+        ends(
+            Op::Connect,
+            "Device not found within scan window; stop_scan failed: x (0x80004005)",
+            "E-BT02",
+        );
+        let cancelled = irms_core::ble_lifecycle::CANCELLED;
+        ends(
+            Op::Device,
+            &format!("{cancelled}; Write timed out after 5 s{cleanup}"),
+            "E-BT03",
+        );
+        // Nothing known about the first cause: the cleanup's code is better than none.
+        ends(Op::Connect, &format!("odd{cleanup}"), "0x80000013");
+    }
+
+    #[test]
+    fn a_corrupt_database_message_names_the_file() {
+        let text = describe(Op::Storage, "x.sqlite: file is not a database");
+        let shown = with_file(text.clone(), Some(Path::new(r"D:\data\irms.sqlite")));
+        assert_eq!(shown, format!("{text}\n檔案:D:\\data\\irms.sqlite"));
+        let other = describe(Op::Storage, "database is locked");
+        assert_eq!(with_file(other.clone(), Some(Path::new("a"))), other);
+        if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+            let path = PathBuf::from(base).join("irms").join("irms.sqlite");
+            assert!(shown_path(&path).starts_with(r"%LOCALAPPDATA%\"));
+        }
+    }
+
+    #[test]
+    fn the_log_sits_next_to_the_database_and_keeps_one_rotated_copy() {
+        let dir = std::env::temp_dir().join(format!("irms-errlog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = log_file(&dir.join("irms.sqlite"));
+        assert_eq!(file, dir.join("irms-errors.log"));
+        for i in 0..40 {
+            append(&file, 100, &format!("entry {i:02} {}", "x".repeat(20)));
+        }
+        let old = dir.join("irms-errors.log.1");
+        assert!(std::fs::metadata(&file).unwrap().len() <= 100);
+        assert!(std::fs::metadata(&old).unwrap().len() <= 100);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("entry 39"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_in_memory_run_has_no_log_file() {
+        set_database(":memory:");
+        assert_eq!(database(), None);
+        assert!(log_note().contains("不寫入"));
     }
 
     #[test]
