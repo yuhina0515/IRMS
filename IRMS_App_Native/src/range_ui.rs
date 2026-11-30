@@ -5,6 +5,7 @@
 //! and a note can be corrected, then one saved record. Records are a dated history; the newest is
 //! in force for sessions. The flow state lives in the `App` global so the screen survives page
 //! switches; the rules (validation, trend text, list rows) are plain functions tested below.
+use crate::error_text::{self, Op};
 use crate::store::{local_time, Store};
 use crate::{App, MainWindow, RangeRow, Sim};
 use irms_core::types::{AngleRangeInput, AngleRangeRecord};
@@ -141,7 +142,9 @@ pub fn observe(app: &App) {
 
 /// Reloads the history list and the values in force (used by sessions and the live ruler).
 pub fn refresh(app: &App, store: &Store) -> Result<(), String> {
-    let records = store.ranges().map_err(|e| e.to_string())?;
+    let records = store
+        .ranges()
+        .map_err(|e| error_text::report(Op::Storage, &e.to_string()))?;
     let current = records.first();
     app.set_comfort(current.map_or(-1, |r| r.comfort_angle.round() as i32));
     app.set_limit(

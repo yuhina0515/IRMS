@@ -1,4 +1,5 @@
 //! 原生偏好以獨立資料庫的 sidecar 儲存，不改共用 SQLite schema。
+use crate::error_text::{self, Op};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -9,7 +10,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
     pub version: u32,
-    pub style: i32,
     /// Manual day/night choice; ignored while `follow_system` is on.
     pub night: bool,
     /// Follow the Windows light/dark setting. Default for new installs.
@@ -28,7 +28,6 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             version: 1,
-            style: 1,
             night: false,
             follow_system: true,
             pose: 0,
@@ -43,9 +42,6 @@ impl Default for Preferences {
 impl Preferences {
     /// 無效的列舉回到預設，資料庫 ID 保持字串以避免 i64 精度損失。
     fn normalized(mut self) -> Self {
-        if !(0..=2).contains(&self.style) {
-            self.style = 1;
-        }
         if !(0..=2).contains(&self.pose) {
             self.pose = 0;
         }
@@ -121,7 +117,10 @@ impl PreferenceStore {
                 Ok(value) => value,
                 Err(error) => {
                     blocked = true;
-                    status = format!("偏好讀取失敗：{error}。使用預設值；可按重設偏好重建。");
+                    status = format!(
+                        "偏好讀取失敗：{}。使用預設值；可按重設偏好重建。",
+                        error_text::report(Op::Preferences, &error)
+                    );
                     Preferences::default()
                 }
             }
@@ -159,7 +158,6 @@ impl PreferenceStore {
                 }
             };
         }
-        merge!(style);
         // One choice in the UI: saved together so a run-local --day/--night cannot split them.
         if current.night != self.observed.night
             || current.follow_system != self.observed.follow_system
@@ -204,7 +202,10 @@ impl PreferenceStore {
                 Ok(())
             }
             Err(error) => {
-                self.status = format!("偏好儲存失敗：{error}");
+                self.status = format!(
+                    "偏好儲存失敗：{}",
+                    error_text::report(Op::Preferences, &error)
+                );
                 Err(self.status.clone())
             }
         }
@@ -213,7 +214,10 @@ impl PreferenceStore {
     pub fn reset(&mut self, current: Preferences) -> Result<(), String> {
         if let Err(error) = self.write(&current) {
             self.reset_failed = true;
-            self.status = format!("偏好重設失敗：{error}");
+            self.status = format!(
+                "偏好重設失敗：{}",
+                error_text::report(Op::Preferences, &error)
+            );
             return Err(self.status.clone());
         }
         self.blocked = false;
@@ -300,7 +304,7 @@ mod tests {
         store.flush(true).unwrap();
         assert_eq!(db.open().loaded, chosen);
         assert_eq!(other.open().loaded, Preferences::default());
-        chosen.style = 2;
+        chosen.pose = 1;
         store.observe(chosen.clone());
         store.flush(true).unwrap();
         assert_eq!(db.open().loaded, chosen);
@@ -312,6 +316,20 @@ mod tests {
         let store = db.open();
         assert!(!store.blocked, "{}", store.status);
         store.loaded.clone()
+    }
+    #[test]
+    fn a_file_that_stored_another_visual_style_still_loads() {
+        for style in [0, 1, 2, 99] {
+            let loaded = loaded_from(&format!(
+                r#"{{"version":1,"style":{style},"night":true,"followSystem":false,"pose":1}}"#
+            ));
+            assert!(loaded.night && !loaded.follow_system);
+            assert_eq!(loaded.pose, 1);
+            assert!(serde_json::to_value(&loaded)
+                .unwrap()
+                .get("style")
+                .is_none());
+        }
     }
     #[test]
     fn new_installs_follow_the_system_theme() {
@@ -461,7 +479,6 @@ mod tests {
         });
         store.flush(true).unwrap();
         let invalid = Preferences {
-            style: 99,
             pose: -2,
             action_id: Some("-1".into()),
             ..Preferences::default()

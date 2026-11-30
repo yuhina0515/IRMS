@@ -10,6 +10,7 @@
 //! firmware only switches its boot target after a complete, checked image, so a failed or aborted
 //! transfer leaves the device on its current firmware.
 
+use crate::error_text::{self, Op};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -164,7 +165,8 @@ impl FirmwareCheck {
             let image = match download_latest(&version, beta_channel(app_version)).await {
                 Ok(image) => image,
                 Err(e) => {
-                    this.finish(OtaPhase::Error, format!("下載失敗:{e}"));
+                    let text = error_text::report(Op::FirmwareCheck, &e);
+                    this.finish(OtaPhase::Error, format!("下載失敗:{text}"));
                     return;
                 }
             };
@@ -186,13 +188,19 @@ impl FirmwareCheck {
                     } else {
                         this.finish(
                             OtaPhase::Error,
-                            format!("無法確認更新結果:{e}。請等裝置重新連線後按「檢查韌體」確認版本"),
+                            format!(
+                                "無法確認更新結果:{}。請等裝置重新連線後按「檢查韌體」確認版本",
+                                error_text::report(Op::Ota, &e)
+                            ),
                         );
                     }
                 }
                 Err(e) => this.finish(
                     OtaPhase::Error,
-                    format!("韌體更新失敗:{e}。裝置仍使用原本的韌體,可以重試"),
+                    format!(
+                        "韌體更新失敗:{}。裝置仍使用原本的韌體,可以重試",
+                        error_text::report(Op::Ota, &e)
+                    ),
                 ),
             }
         });
@@ -331,7 +339,10 @@ pub fn wire(
                         }
                         check.set(summary(device.as_deref(), connected, &release));
                     }
-                    Err(e) => check.set(format!("檢查失敗:{e}")),
+                    Err(e) => check.set(format!(
+                        "檢查失敗:{}",
+                        error_text::report(Op::FirmwareCheck, &e)
+                    )),
                 }
             });
         });

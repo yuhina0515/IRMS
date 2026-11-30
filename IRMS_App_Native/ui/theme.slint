@@ -1,40 +1,35 @@
-// Shared palette and small widgets. Palette index = style * 2 + (night ? 1 : 0).
-// Styles: 0 Workbook (v3 carry-over), 1 Calm companion (chosen 2026-11-16), 2 Dark studio.
+// Shared palette and small widgets. One appearance, calm companion (chosen 2026-11-16), by day and night.
 import { Palette } from "std-widgets.slint";
 
 export global Theme {
-    in-out property <int> style: 1;
     // Day/night: either the Windows app theme (tracked live by the window backend) or a manual choice.
     in-out property <bool> follow-system: false;
     in-out property <bool> manual-night: false;
     in property <bool> system-night: Palette.color-scheme == ColorScheme.dark;
     out property <bool> night: root.follow-system ? root.system-night : root.manual-night;
-    out property <int> idx: root.style * 2 + (root.night ? 1 : 0);
-    // The dark studio style is dark in both modes, so brand marks key off this and not off `night`.
-    out property <bool> dark: root.night || root.style == 2;
-    out property <color> canvas: [#EEEAE2, #161E20, #E9F0EA, #1B2420, #1A1C21, #101114][root.idx];
-    out property <color> surface: [#FFFCF6, #1D282A, #F8FBF7, #232F29, #22252B, #181A1F][root.idx];
-    out property <color> raised: [#E8E2D8, #283638, #DCE8DF, #2F3E36, #2C3037, #23262D][root.idx];
+    out property <color> canvas: root.night ? #1B2420 : #E9F0EA;
+    out property <color> surface: root.night ? #232F29 : #F8FBF7;
+    out property <color> raised: root.night ? #2F3E36 : #DCE8DF;
     // `border` is for decorative separators only; controls are outlined with `edge` (>= 3:1).
-    out property <color> border: [#CFC6BD, #45585A, #BFD0C4, #46594D, #3A3F47, #353941][root.idx];
-    out property <color> edge: [#7D746A, #718B8E, #687C70, #789082, #757C89, #6A717E][root.idx];
-    out property <color> ink: [#29252D, #E7EFEC, #25332B, #E6F0E9, #ECEDEF, #ECEDEF][root.idx];
-    out property <color> dim: [#625C65, #AEC1BF, #4D5E54, #A9BBB0, #A0A4AC, #A0A4AC][root.idx];
-    out property <color> accent: [#684563, #97CCDE, #297655, #7FD1A8, #FF8A3D, #FF8A3D][root.idx];
-    out property <color> on-accent: [#FFFFFF, #161E20, #FFFFFF, #10201A, #101114, #101114][root.idx];
-    out property <color> good: [#246E44, #6FD39A, #246E44, #7FD1A8, #5BD48A, #5BD48A][root.idx];
-    out property <color> good-bg: [#DFEDE2, #223A31, #DDEEE3, #253B30, #1F3529, #192C22][root.idx];
-    out property <color> warn: [#8C560B, #F0BE6A, #8C560B, #F0BE6A, #F0BE6A, #F0BE6A][root.idx];
-    out property <color> warn-bg: [#F5E9D3, #3C3423, #F5E9D3, #3F3521, #3A3220, #302A1B][root.idx];
-    out property <color> danger: [#B3362F, #FF8F85, #B3362F, #FF8F85, #FF6B5E, #FF6B5E][root.idx];
-    out property <color> danger-bg: [#FBE5E3, #432C2D, #FBE5E3, #452928, #40262A, #371F22][root.idx];
-    out property <color> on-danger: [#FFFFFF, #161E20, #FFFFFF, #10201A, #101114, #101114][root.idx];
+    out property <color> border: root.night ? #46594D : #BFD0C4;
+    out property <color> edge: root.night ? #789082 : #687C70;
+    out property <color> ink: root.night ? #E6F0E9 : #25332B;
+    out property <color> dim: root.night ? #A9BBB0 : #4D5E54;
+    out property <color> accent: root.night ? #7FD1A8 : #297655;
+    out property <color> on-accent: root.night ? #10201A : #FFFFFF;
+    out property <color> good: root.night ? #7FD1A8 : #246E44;
+    out property <color> good-bg: root.night ? #253B30 : #DDEEE3;
+    out property <color> warn: root.night ? #F0BE6A : #8C560B;
+    out property <color> warn-bg: root.night ? #3F3521 : #F5E9D3;
+    out property <color> danger: root.night ? #FF8F85 : #B3362F;
+    out property <color> danger-bg: root.night ? #452928 : #FBE5E3;
+    out property <color> on-danger: root.night ? #10201A : #FFFFFF;
     // Logo variant A2.
-    out property <color> brand-primary: root.dark ? #8CD4CE : #155B63;
-    out property <color> brand-secondary: root.dark ? #56ABA4 : #1A7F7D;
-    out property <color> brand-pivot: root.dark ? #7FD1A8 : #297655;
+    out property <color> brand-primary: root.night ? #8CD4CE : #155B63;
+    out property <color> brand-secondary: root.night ? #56ABA4 : #1A7F7D;
+    out property <color> brand-pivot: root.night ? #7FD1A8 : #297655;
     out property <color> brand-node-core: #7FD1A8;
-    out property <length> radius: [6px, 6px, 18px, 18px, 4px, 4px][root.idx];
+    out property <length> radius: 18px;
 }
 
 export component Btn inherits Rectangle {
@@ -167,11 +162,11 @@ export component LogoMark inherits Rectangle {
     for node in [{ x: 42.7, y: 12.2 }, { x: 44.1, y: 51.8 }]: Rectangle {
         x: (node.x - 6.4) * root.u; y: (node.y - 6.4) * root.u;
         width: 12.8 * root.u; height: self.width; border-radius: self.width / 2;
-        background: Theme.dark ? transparent : Theme.brand-primary;
-        border-width: Theme.dark ? 2.4 * root.u : 0px;
+        background: Theme.night ? transparent : Theme.brand-primary;
+        border-width: Theme.night ? 2.4 * root.u : 0px;
         border-color: Theme.brand-primary;
         Rectangle {
-            width: (Theme.dark ? 4.0 : 6.0) * root.u; height: self.width; border-radius: self.width / 2;
+            width: (Theme.night ? 4.0 : 6.0) * root.u; height: self.width; border-radius: self.width / 2;
             background: Theme.brand-node-core;
         }
     }
@@ -306,6 +301,7 @@ export global App {
     callback wizard-apply();
     callback wizard-cancel();
     in property <string> import-notice;
+    in property <string> error-log-note;      // where the raw error detail is kept (error_text.rs)
     in property <string> firmware-status;
     callback firmware-check();
     // firmware update over BLE (firmware_ui.rs): 0 idle 1 downloading 2 starting 3 transferring 4 finalizing 5 done 6 error

@@ -14,3 +14,5 @@ summary: Published native v1.3.0-beta.17 (interface redesign and new logo) to th
   the automatic update from beta.16 to beta.17.
 - Open nits from the review: confirmation card height with long messages (`ui/editors.slint`), tips panel clipping
   with two error banners, live-share viewer list has no paging.
+
+Note (2026-12-01): superseded by v1.3.0-beta.18, which is now the latest release on the beta channel.
