@@ -4,6 +4,7 @@
 //! decision to leave the machine is always current). The live snapshot carries no prescription name
 //! and no user-entered text, only numbers and states.
 
+use crate::error_text::{self, Op};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -136,7 +137,12 @@ pub fn viewer_text(live: &Value, updated_at: Option<&str>) -> String {
         "裝置未連線".into()
     });
     if let Some(e) = live["hardwareError"].as_str() {
-        flags.push(format!("硬體錯誤 {e}"));
+        // The host is another computer: show its device code, never its free text.
+        flags.push(if error_text::device_code(e) {
+            format!("硬體錯誤 {e}")
+        } else {
+            format!("硬體異常:{}", error_text::sensor_fault(e))
+        });
     }
     if s["alarmActive"].as_bool() == Some(true) {
         flags.push("⚠ 超過極限範圍".into());
@@ -160,6 +166,7 @@ fn status_text(t: &TelemetryState) -> String {
         s.pending, s.sent, s.dropped
     );
     if let Some(e) = s.last_error {
+        let e = error_text::report(Op::Telemetry, &e);
         text.push_str(&format!(" · 最近錯誤:{e}"));
     }
     text
@@ -182,7 +189,12 @@ pub fn sync(app: &App, sharing: &Sharing) {
             .unwrap_or_default()
             .into(),
     );
-    let mut note = h.error.clone().or(h.warning.clone()).unwrap_or_default();
+    let mut note = h
+        .error
+        .as_deref()
+        .or(h.warning.as_deref())
+        .map(|e| error_text::report(Op::Share, e))
+        .unwrap_or_default();
     if let Some(cmd) = &h.last_command {
         if cmd["ok"].as_bool() == Some(false) {
             note = format!(
@@ -209,7 +221,13 @@ pub fn sync(app: &App, sharing: &Sharing) {
         ViewerStatus::Watching => 2,
         ViewerStatus::Ended => 3,
     });
-    app.set_share_viewer_note(v.error.clone().unwrap_or_default().into());
+    app.set_share_viewer_note(
+        v.error
+            .as_deref()
+            .map(|e| error_text::report(Op::Share, e))
+            .unwrap_or_default()
+            .into(),
+    );
     let text = v
         .live
         .as_ref()
