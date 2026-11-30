@@ -351,25 +351,46 @@ component ShareTool inherits VerticalLayout {
                     tone: App.share-host-status == 2 ? Theme.good : Theme.ink;
                 }
             }
-            if App.share-host-status == 2: Rectangle {
-                height: 52px; background: Theme.raised; border-radius: min(Theme.radius, 12px);
-                Text { text: "分享碼 " + App.share-code; font-size: 24px; font-weight: 700; color: Theme.accent; horizontal-alignment: center; vertical-alignment: center; }
+            // Code and stop button share one row, which leaves the viewer list more height.
+            if App.share-host-status == 2: HorizontalLayout {
+                spacing: 10px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 52px; background: Theme.raised; border-radius: min(Theme.radius, 12px);
+                    Text { text: "分享碼 " + App.share-code; font-size: 24px; font-weight: 700; color: Theme.accent; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                }
+                VerticalLayout { alignment: center; Btn { text: "停止分享"; clicked => { App.share-stop(); } } }
             }
-            HorizontalLayout {
+            if App.share-host-status != 2: HorizontalLayout {
                 alignment: start;
-                if App.share-host-status != 2: Btn { text: "開始分享"; primary: true; enabled: App.share-host-status != 1; clicked => { App.share-start(); } }
-                if App.share-host-status == 2: Btn { text: "停止分享"; clicked => { App.share-stop(); } }
+                Btn { text: "開始分享"; primary: true; enabled: App.share-host-status != 1; clicked => { App.share-start(); } }
             }
             if App.share-host-note != "": Notice { text: App.share-host-note; kind: 3; }
-            Rectangle {
+            // v3 rule: no page scrolling. As many viewers per page as the remaining height holds; the
+            // rows are placed by hand so the page size cannot feed back into that height.
+            viewers := Rectangle {
                 vertical-stretch: 1; min-height: 0px; clip: true;
-                VerticalLayout {
-                    alignment: start; spacing: 2px;
-                    for v in App.share-viewers: HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "觀看者 · " + v.name; font-size: 14px; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        Btn { text: "移出"; min-height: 30px; quiet: true; destructive: true; clicked => { App.share-kick(v.id); } }
-                    }
+                property <int> per-page: max(1, floor((self.height - 38px) / 32px));
+                property <int> pages: max(1, ceil(App.share-viewers.length / self.per-page));
+                property <int> wanted-page: 0;
+                // Clamped, so removing the last viewer of the last page falls back one page.
+                property <int> page: min(self.wanted-page, self.pages - 1);
+                for v[i] in App.share-viewers: HorizontalLayout {
+                    property <bool> on-page: floor(i / viewers.per-page) == viewers.page;
+                    x: 0px; y: mod(i, viewers.per-page) * 32px;
+                    width: viewers.width; height: 30px;
+                    visible: self.on-page;
+                    spacing: 10px;
+                    Text { text: "觀看者 · " + v.name; font-size: 14px; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    Btn { text: "移出"; min-height: 30px; quiet: true; destructive: true; clicked => { App.share-kick(v.id); } }
+                }
+                if viewers.pages > 1: HorizontalLayout {
+                    x: 0px; y: viewers.height - self.height;
+                    width: viewers.width; height: 34px;
+                    spacing: 8px;
+                    Text { text: "共 " + App.share-viewers.length + " 人 · " + (viewers.page + 1) + " / " + viewers.pages + " 頁"; font-size: 12px; color: Theme.dim; vertical-alignment: center; horizontal-stretch: 1; }
+                    Btn { text: "上一頁"; min-height: 34px; enabled: viewers.page > 0; clicked => { viewers.wanted-page = viewers.page - 1; } }
+                    Btn { text: "下一頁"; min-height: 34px; enabled: viewers.page < viewers.pages - 1; clicked => { viewers.wanted-page = viewers.page + 1; } }
                 }
             }
         }
@@ -612,7 +633,8 @@ export component SettingsView inherits VerticalLayout {
                     HorizontalLayout {
                         spacing: 6px; alignment: start;
                         Btn { text: "內容套件"; min-height: 34px; active: root.modules-view == 0; clicked => { root.modules-view = 0; } }
-                        Btn { text: "內建功能與提示"; min-height: 34px; active: root.modules-view == 1; clicked => { root.modules-view = 1; } }
+                        Btn { text: "內建功能"; min-height: 34px; active: root.modules-view == 1; clicked => { root.modules-view = 1; } }
+                        Btn { text: "使用提示"; min-height: 34px; active: root.modules-view == 2; clicked => { root.modules-view = 2; } }
                     }
                     if root.modules-view == 0: VerticalLayout {
                         spacing: 8px;
@@ -651,6 +673,10 @@ export component SettingsView inherits VerticalLayout {
                         BuiltinRow { title: "活動度量測"; sub: "位於「工具」分頁。"; }
                         BuiltinRow { title: "療程分析"; sub: "療程回顧使用。"; }
                         BuiltinRow { title: "韌體更新"; sub: "位於「軟體與韌體」;已在一台 Windows 桌機上對實機完成過完整更新。"; chip: "實驗性"; tone: Theme.warn; }
+                    }
+                    // Tips have their own view: under the built-in list they ran off the screen.
+                    if root.modules-view == 2: VerticalLayout {
+                        if App.tips.length == 0: Text { text: "目前沒有使用提示。"; font-size: 13px; color: Theme.dim; }
                         if App.tips.length > 0: Rectangle {
                             background: Theme.raised; border-radius: min(Theme.radius, 12px);
                             VerticalLayout {
