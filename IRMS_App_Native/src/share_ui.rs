@@ -12,7 +12,7 @@ use std::sync::Arc;
 use irms_core::share_session::{format_code, Host, HostStatus, Viewer, ViewerStatus};
 use irms_core::telemetry::TelemetryState;
 use serde_json::{json, Value};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{App, MainWindow, ViewerItem};
 
@@ -213,7 +213,7 @@ pub fn sync(app: &App, sharing: &Sharing) {
             name: v["name"].as_str().unwrap_or("觀看者").into(),
         })
         .collect();
-    app.set_share_viewers(ModelRc::from(Rc::new(VecModel::from(items))));
+    set_viewers(app, items);
     let v = sharing.viewer.state();
     app.set_share_viewer_status(match v.status {
         ViewerStatus::Idle => 0,
@@ -233,6 +233,37 @@ pub fn sync(app: &App, sharing: &Sharing) {
         .as_ref()
         .map_or(String::new(), |l| viewer_text(l, v.updated_at.as_deref()));
     app.set_share_viewer_text(SharedString::from(text));
+}
+
+/// Replaces the viewer model only when the list differs. `sync` runs on every tick, and a new model
+/// rebuilds the rows, which drops a click on 移出 that spans a tick.
+fn set_viewers(app: &App, items: Vec<ViewerItem>) {
+    if !app.get_share_viewers().iter().eq(items.iter().cloned()) {
+        app.set_share_viewers(ModelRc::from(Rc::new(VecModel::from(items))));
+    }
+}
+
+/// Part of the window test in main.rs (one window per test process).
+#[cfg(test)]
+pub fn exercise_viewer_refresh(ui: &MainWindow) {
+    let app = ui.global::<App>();
+    let list = |ids: &[&str]| -> Vec<ViewerItem> {
+        ids.iter()
+            .map(|id| ViewerItem {
+                id: (*id).into(),
+                name: "觀看者".into(),
+            })
+            .collect()
+    };
+    set_viewers(&app, list(&["a", "b"]));
+    let shown = app.get_share_viewers();
+    set_viewers(&app, list(&["a", "b"]));
+    assert!(app.get_share_viewers() == shown, "same list keeps the rows");
+    set_viewers(&app, list(&["a", "c"]));
+    assert!(app.get_share_viewers() != shown);
+    assert_eq!(app.get_share_viewers().row_data(1).unwrap().id, "c");
+    set_viewers(&app, list(&[]));
+    assert_eq!(app.get_share_viewers().row_count(), 0);
 }
 
 pub fn wire(ui: &MainWindow, sharing: Rc<RefCell<Sharing>>) {
