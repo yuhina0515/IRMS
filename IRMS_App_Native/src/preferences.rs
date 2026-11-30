@@ -1,4 +1,5 @@
 //! 原生偏好以獨立資料庫的 sidecar 儲存，不改共用 SQLite schema。
+use crate::error_text::{self, Op};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -9,8 +10,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
     pub version: u32,
-    pub style: i32,
+    /// Manual day/night choice; ignored while `follow_system` is on.
     pub night: bool,
+    /// Follow the Windows light/dark setting. Default for new installs.
+    pub follow_system: bool,
     pub pose: i32,
     pub voice_enabled: bool,
     pub action_id: Option<String>,
@@ -25,8 +28,8 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             version: 1,
-            style: 1,
             night: false,
+            follow_system: true,
             pose: 0,
             voice_enabled: true,
             action_id: None,
@@ -39,9 +42,6 @@ impl Default for Preferences {
 impl Preferences {
     /// 無效的列舉回到預設，資料庫 ID 保持字串以避免 i64 精度損失。
     fn normalized(mut self) -> Self {
-        if !(0..=2).contains(&self.style) {
-            self.style = 1;
-        }
         if !(0..=2).contains(&self.pose) {
             self.pose = 0;
         }
@@ -102,15 +102,25 @@ impl PreferenceStore {
                 if envelope.get("version").and_then(|v| v.as_u64()) != Some(1) {
                     return Err("缺少或不支援的偏好檔版本".into());
                 }
-                let value: Preferences =
+                // Files written before the setting always stored `night`, so a chosen day cannot be
+                // told from the old default. Keep what the user has been seeing in both cases.
+                let manual_before_follow =
+                    envelope.get("followSystem").is_none() && envelope.get("night").is_some();
+                let mut value: Preferences =
                     serde_json::from_value(envelope).map_err(|e| e.to_string())?;
+                if manual_before_follow {
+                    value.follow_system = false;
+                }
                 Ok(value.normalized())
             })();
             match read {
                 Ok(value) => value,
                 Err(error) => {
                     blocked = true;
-                    status = format!("偏好讀取失敗：{error}。使用預設值；可按重設偏好重建。");
+                    status = format!(
+                        "偏好讀取失敗：{}。使用預設值；可按重設偏好重建。",
+                        error_text::report(Op::Preferences, &error)
+                    );
                     Preferences::default()
                 }
             }
@@ -148,8 +158,13 @@ impl PreferenceStore {
                 }
             };
         }
-        merge!(style);
-        merge!(night);
+        // One choice in the UI: saved together so a run-local --day/--night cannot split them.
+        if current.night != self.observed.night
+            || current.follow_system != self.observed.follow_system
+        {
+            self.candidate.night = current.night;
+            self.candidate.follow_system = current.follow_system;
+        }
         merge!(pose);
         merge!(voice_enabled);
         merge!(telemetry_on);
@@ -187,7 +202,10 @@ impl PreferenceStore {
                 Ok(())
             }
             Err(error) => {
-                self.status = format!("偏好儲存失敗：{error}");
+                self.status = format!(
+                    "偏好儲存失敗：{}",
+                    error_text::report(Op::Preferences, &error)
+                );
                 Err(self.status.clone())
             }
         }
@@ -196,7 +214,10 @@ impl PreferenceStore {
     pub fn reset(&mut self, current: Preferences) -> Result<(), String> {
         if let Err(error) = self.write(&current) {
             self.reset_failed = true;
-            self.status = format!("偏好重設失敗：{error}");
+            self.status = format!(
+                "偏好重設失敗：{}",
+                error_text::report(Op::Preferences, &error)
+            );
             return Err(self.status.clone());
         }
         self.blocked = false;
@@ -283,10 +304,91 @@ mod tests {
         store.flush(true).unwrap();
         assert_eq!(db.open().loaded, chosen);
         assert_eq!(other.open().loaded, Preferences::default());
-        chosen.style = 2;
+        chosen.pose = 1;
         store.observe(chosen.clone());
         store.flush(true).unwrap();
         assert_eq!(db.open().loaded, chosen);
+    }
+    fn loaded_from(json: &str) -> Preferences {
+        let db = TempDb::new();
+        let path = db.open().path.unwrap();
+        fs::write(&path, json).unwrap();
+        let store = db.open();
+        assert!(!store.blocked, "{}", store.status);
+        store.loaded.clone()
+    }
+    #[test]
+    fn a_file_that_stored_another_visual_style_still_loads() {
+        for style in [0, 1, 2, 99] {
+            let loaded = loaded_from(&format!(
+                r#"{{"version":1,"style":{style},"night":true,"followSystem":false,"pose":1}}"#
+            ));
+            assert!(loaded.night && !loaded.follow_system);
+            assert_eq!(loaded.pose, 1);
+            assert!(serde_json::to_value(&loaded)
+                .unwrap()
+                .get("style")
+                .is_none());
+        }
+    }
+    #[test]
+    fn new_installs_follow_the_system_theme() {
+        assert!(TempDb::new().open().loaded.follow_system);
+        assert!(loaded_from(r#"{"version":1,"style":1}"#).follow_system);
+    }
+    #[test]
+    fn files_from_before_follow_system_keep_their_day_or_night() {
+        for night in [false, true] {
+            let old = loaded_from(&format!(r#"{{"version":1,"style":1,"night":{night}}}"#));
+            assert!(!old.follow_system);
+            assert_eq!(old.night, night);
+        }
+    }
+    #[test]
+    fn the_theme_choice_survives_restarts_in_both_directions() {
+        let db = TempDb::new();
+        let mut store = db.open();
+        let manual = Preferences {
+            follow_system: false,
+            night: true,
+            ..Preferences::default()
+        };
+        store.observe(manual.clone());
+        store.flush(true).unwrap();
+        assert_eq!(db.open().loaded, manual);
+        store.observe(Preferences {
+            follow_system: true,
+            ..manual
+        });
+        store.flush(true).unwrap();
+        assert!(db.open().loaded.follow_system);
+    }
+    #[test]
+    fn a_run_local_night_switch_keeps_following_until_the_user_chooses() {
+        let db = TempDb::new();
+        let mut store = db.open();
+        let forced = Preferences {
+            follow_system: false,
+            night: true,
+            ..Preferences::default()
+        };
+        store.start_run(forced.clone(), false);
+        store.observe(Preferences {
+            pose: 1,
+            ..forced.clone()
+        });
+        store.flush(true).unwrap();
+        assert!(db.open().loaded.follow_system);
+        assert!(!db.open().loaded.night);
+        // Choosing day during that run is a real choice: manual, not the saved "follow".
+        store.observe(Preferences {
+            pose: 1,
+            night: false,
+            ..forced
+        });
+        store.flush(true).unwrap();
+        assert!(!db.open().loaded.follow_system);
+        assert!(!db.open().loaded.night);
     }
     #[test]
     fn the_module_auto_update_choice_defaults_on_and_is_remembered() {
@@ -377,7 +479,6 @@ mod tests {
         });
         store.flush(true).unwrap();
         let invalid = Preferences {
-            style: 99,
             pose: -2,
             action_id: Some("-1".into()),
             ..Preferences::default()

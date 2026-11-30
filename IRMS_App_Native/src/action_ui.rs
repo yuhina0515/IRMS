@@ -1,6 +1,7 @@
 //! 處方與破壞性操作的 UI 接縫；身分固定為 i64 字串，不信任可變列號。
 use super::{action_item, session_rows_from, set_history_rows, App, MainWindow, SessionRow, Sim};
 use crate::action_edit::{selected_index, Draft};
+use crate::error_text::{self, Op};
 use slint::{ComponentHandle, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -248,13 +249,15 @@ pub fn exercise_crud_and_confirmation_flow(ui: &MainWindow) {
     assert!(!app.get_confirmation_open());
     assert!(!app.get_has_picked_action());
     assert_eq!(sim.borrow().store.sessions().unwrap().len(), 1);
-    ui.global::<super::Theme>().set_night(true);
+    ui.global::<super::Theme>().set_manual_night(true);
     app.invoke_request_reset_preferences();
     app.invoke_cancel_confirmation();
     assert!(ui.global::<super::Theme>().get_night());
     app.invoke_request_reset_preferences();
     app.invoke_confirm_mutation();
-    assert!(!ui.global::<super::Theme>().get_night());
+    // Reset returns to following the Windows theme and drops the manual night.
+    assert!(ui.global::<super::Theme>().get_follow_system());
+    assert!(!ui.global::<super::Theme>().get_manual_night());
     sim.borrow_mut().closing = true;
     app.invoke_new_action();
     assert!(!app.get_editor_open());
@@ -594,7 +597,7 @@ pub fn wire(
             let app = ui.global::<App>();
             app.set_confirmation_title("重設偏好？".into());
             app.set_confirmation_message(
-                "已儲存的外觀、語音、姿態與選用處方會替換為預設值。療程資料會保留。".into(),
+                "已儲存的日夜、語音、姿態與選用處方會替換為預設值。療程資料會保留。".into(),
             );
             app.set_confirmation_error("".into());
             app.set_confirmation_open(true);
@@ -632,7 +635,7 @@ pub fn wire(
                 Some(Pending::Session(id)) => s
                     .store
                     .delete_session(*id)
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| error_text::report(Op::Storage, &e.to_string()))
                     .map(|rows| set_history_rows(&ui, &sessions, session_rows_from(&rows))),
                 Some(Pending::Restore(revision)) if *revision == state.revision => {
                     s.store.restore_actions().map(|change| {

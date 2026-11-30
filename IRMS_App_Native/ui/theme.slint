@@ -1,21 +1,35 @@
-// Shared palette and small widgets. Palette index = style * 2 + (night ? 1 : 0).
-// Styles: 0 Workbook (v3 carry-over), 1 Calm companion (chosen 2026-11-16), 2 Dark studio.
+// Shared palette and small widgets. One appearance, calm companion (chosen 2026-11-16), by day and night.
+import { Palette } from "std-widgets.slint";
+
 export global Theme {
-    in-out property <int> style: 1;
-    in-out property <bool> night: false;
-    out property <int> idx: root.style * 2 + (root.night ? 1 : 0);
-    out property <color> canvas: [#EEEAE2, #161E20, #E9F0EA, #1B2420, #1A1C21, #101114][root.idx];
-    out property <color> surface: [#FFFCF6, #1D282A, #F8FBF7, #232F29, #22252B, #181A1F][root.idx];
-    out property <color> raised: [#E8E2D8, #283638, #DCE8DF, #2F3E36, #2C3037, #23262D][root.idx];
-    out property <color> border: [#CFC6BD, #45585A, #BFD0C4, #46594D, #3A3F47, #353941][root.idx];
-    out property <color> ink: [#29252D, #E7EFEC, #25332B, #E6F0E9, #ECEDEF, #ECEDEF][root.idx];
-    out property <color> dim: [#625C65, #AEC1BF, #5E6F64, #A9BBB0, #A0A4AC, #A0A4AC][root.idx];
-    out property <color> accent: [#684563, #97CCDE, #3F8F6B, #7FD1A8, #FF8A3D, #FF8A3D][root.idx];
-    out property <color> on-accent: [#FFFFFF, #161E20, #FFFFFF, #10201A, #101114, #101114][root.idx];
-    out property <color> good: [#2E7D4F, #6FD39A, #2E7D4F, #7FD1A8, #5BD48A, #5BD48A][root.idx];
-    out property <color> warn: [#9A6412, #F0BE6A, #9A6412, #F0BE6A, #F0BE6A, #F0BE6A][root.idx];
-    out property <color> danger: [#B3362F, #FF8F85, #B3362F, #FF8F85, #FF6B5E, #FF6B5E][root.idx];
-    out property <length> radius: [6px, 6px, 18px, 18px, 4px, 4px][root.idx];
+    // Day/night: either the Windows app theme (tracked live by the window backend) or a manual choice.
+    in-out property <bool> follow-system: false;
+    in-out property <bool> manual-night: false;
+    in property <bool> system-night: Palette.color-scheme == ColorScheme.dark;
+    out property <bool> night: root.follow-system ? root.system-night : root.manual-night;
+    out property <color> canvas: root.night ? #1B2420 : #E9F0EA;
+    out property <color> surface: root.night ? #232F29 : #F8FBF7;
+    out property <color> raised: root.night ? #2F3E36 : #DCE8DF;
+    // `border` is for decorative separators only; controls are outlined with `edge` (>= 3:1).
+    out property <color> border: root.night ? #46594D : #BFD0C4;
+    out property <color> edge: root.night ? #789082 : #687C70;
+    out property <color> ink: root.night ? #E6F0E9 : #25332B;
+    out property <color> dim: root.night ? #A9BBB0 : #4D5E54;
+    out property <color> accent: root.night ? #7FD1A8 : #297655;
+    out property <color> on-accent: root.night ? #10201A : #FFFFFF;
+    out property <color> good: root.night ? #7FD1A8 : #246E44;
+    out property <color> good-bg: root.night ? #253B30 : #DDEEE3;
+    out property <color> warn: root.night ? #F0BE6A : #8C560B;
+    out property <color> warn-bg: root.night ? #3F3521 : #F5E9D3;
+    out property <color> danger: root.night ? #FF8F85 : #B3362F;
+    out property <color> danger-bg: root.night ? #452928 : #FBE5E3;
+    out property <color> on-danger: root.night ? #10201A : #FFFFFF;
+    // Logo variant A2.
+    out property <color> brand-primary: root.night ? #8CD4CE : #155B63;
+    out property <color> brand-secondary: root.night ? #56ABA4 : #1A7F7D;
+    out property <color> brand-pivot: root.night ? #7FD1A8 : #297655;
+    out property <color> brand-node-core: #7FD1A8;
+    out property <length> radius: 18px;
 }
 
 export component Btn inherits Rectangle {
@@ -24,18 +38,23 @@ export component Btn inherits Rectangle {
     in property <bool> active: false;
     in property <bool> enabled: true;
     in property <bool> quiet: false;
+    // Deletes, resets and risk overrides: danger-colored text; with `primary`, a solid danger button.
+    in property <bool> destructive: false;
     in property <color> ink: Theme.ink;
+    in property <length> outline: 1px;
     callback clicked;
+    property <bool> filled: root.enabled && (root.primary || root.active);
+    property <color> fill: root.destructive ? Theme.danger : Theme.accent;
     min-height: 40px;
     min-width: label.preferred-width + 32px;
     border-radius: min(Theme.radius, self.height / 2);
-    opacity: root.enabled ? 1 : 0.45;
-    background: root.primary || root.active ? Theme.accent : root.quiet ? transparent : ta.has-hover && root.enabled ? Theme.border : Theme.raised;
-    border-width: root.quiet ? 0 : 1px;
-    border-color: root.primary || root.active ? Theme.accent : Theme.border;
+    // Disabled buttons keep solid, readable colors instead of fading the whole control.
+    background: root.filled ? root.fill : root.quiet ? (ta.has-hover && root.enabled ? Theme.raised : transparent) : ta.has-hover && root.enabled ? Theme.border : Theme.raised;
+    border-width: !root.enabled && root.active ? 2px : root.quiet ? 0px : root.outline;
+    border-color: root.filled ? root.fill : !root.enabled && root.active ? Theme.dim : !root.enabled ? Theme.border : root.destructive ? Theme.danger : Theme.edge;
     label := Text {
         text: root.text;
-        color: root.primary || root.active ? Theme.on-accent : root.ink;
+        color: root.filled ? (root.destructive ? Theme.on-danger : Theme.on-accent) : !root.enabled ? Theme.dim : root.destructive ? Theme.danger : root.ink;
         font-size: 15px;
         font-weight: root.primary ? 700 : 500;
         horizontal-alignment: center;
@@ -52,7 +71,7 @@ export component Field inherits Rectangle {
     border-radius: min(Theme.radius, 20px);
     background: Theme.canvas;
     border-width: input.has-focus ? 2px : 1px;
-    border-color: input.has-focus ? Theme.accent : Theme.border;
+    border-color: input.has-focus ? Theme.accent : Theme.edge;
     if input.text == "": Text { x: 14px; text: root.placeholder; font-size: 15px; color: Theme.dim; vertical-alignment: center; }
     input := TextInput {
         x: 14px; width: parent.width - 28px;
@@ -79,13 +98,87 @@ export component Card inherits Rectangle {
     border-color: Theme.border;
 }
 
+// Status symbol drawn with shapes so it never depends on a glyph, and color is not the only cue.
+// kind: 0 info, 1 done (check mark), 2 problem ("!"), 3 warning ("!")
+export component Badge inherits Rectangle {
+    in property <int> kind: 0;
+    in property <length> size: 18px;
+    in property <color> tone: root.kind == 1 ? Theme.good : root.kind == 2 ? Theme.danger : root.kind == 3 ? Theme.warn : Theme.dim;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: root.tone;
+    if root.kind == 1: Path {
+        width: root.size; height: root.size; viewbox-width: 30; viewbox-height: 30;
+        commands: "M 8 15.5 L 13 20.5 L 22 10.5";
+        stroke: Theme.surface; stroke-width: root.size / 8; fill: transparent;
+    }
+    if root.kind != 1: Text {
+        text: root.kind == 0 ? "i" : "!";
+        font-size: root.size * 0.72; font-weight: 700; color: Theme.surface;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+}
+
+// A message with a symbol on a tinted background; extra controls go on the right.
+export component Notice inherits Rectangle {
+    in property <string> text;
+    in property <int> kind: 0;
+    in property <length> font-size: 13px;
+    property <color> tone: root.kind == 1 ? Theme.good : root.kind == 2 ? Theme.danger : root.kind == 3 ? Theme.warn : Theme.dim;
+    border-radius: min(Theme.radius, 10px);
+    background: root.kind == 1 ? Theme.good-bg : root.kind == 2 ? Theme.danger-bg : root.kind == 3 ? Theme.warn-bg : Theme.raised;
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 12px; padding-top: 7px; padding-bottom: 7px; spacing: 10px;
+        VerticalLayout { alignment: center; Badge { kind: root.kind; size: 18px; } }
+        Text { text: root.text; font-size: root.font-size; color: root.kind == 2 || root.kind == 3 ? root.tone : Theme.ink; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+        @children
+    }
+}
+
+// Logo variant A2 (bent knee, goniometer arc, two sensor nodes), drawn on a 64-unit grid.
+export component LogoMark inherits Rectangle {
+    in property <length> size: 40px;
+    property <length> u: root.size / 64;
+    width: root.size;
+    height: root.size;
+    Path {
+        width: root.size; height: root.size; viewbox-width: 64; viewbox-height: 64;
+        commands: "M 48.3 17.4 A 24.5 24.5 0 0 1 49.3 46.2";
+        fill: transparent; stroke: Theme.brand-primary; stroke-width: 4.4 * root.u; stroke-line-cap: round;
+    }
+    Path {
+        width: root.size; height: root.size; viewbox-width: 64; viewbox-height: 64;
+        commands: "M 10.6 22.8 L 20.0 27.8";
+        fill: transparent; stroke: Theme.brand-secondary; stroke-width: 4.6 * root.u; stroke-line-cap: round;
+    }
+    Path {
+        width: root.size; height: root.size; viewbox-width: 64; viewbox-height: 64;
+        commands: "M 17.6 10.6 L 35.3 24.5 A 10.2 10.2 0 0 1 29.0 42.7 A 4.0 4.0 0 0 0 25.0 46.7 L 25.0 54.4";
+        fill: transparent; stroke: Theme.brand-primary; stroke-width: 5.2 * root.u; stroke-line-cap: round; stroke-line-join: round;
+    }
+    Rectangle { x: 24.4 * root.u; y: 27.9 * root.u; width: 9.2 * root.u; height: self.width; border-radius: self.width / 2; background: Theme.brand-pivot; }
+    // Day: filled nodes. Night: ringed nodes, drawn straight on the dark surface.
+    for node in [{ x: 42.7, y: 12.2 }, { x: 44.1, y: 51.8 }]: Rectangle {
+        x: (node.x - 6.4) * root.u; y: (node.y - 6.4) * root.u;
+        width: 12.8 * root.u; height: self.width; border-radius: self.width / 2;
+        background: Theme.night ? transparent : Theme.brand-primary;
+        border-width: Theme.night ? 2.4 * root.u : 0px;
+        border-color: Theme.brand-primary;
+        Rectangle {
+            width: (Theme.night ? 4.0 : 6.0) * root.u; height: self.width; border-radius: self.width / 2;
+            background: Theme.brand-node-core;
+        }
+    }
+}
+
 export component PageHead inherits HorizontalLayout {
     in property <string> title;
     in property <string> sub;
     spacing: 10px;
     VerticalLayout {
         horizontal-stretch: 1;
-        Text { text: root.title; font-size: 26px; font-weight: 700; color: Theme.ink; }
+        Text { text: root.title; font-size: 26px; font-weight: 700; color: Theme.ink; overflow: elide; }
         Text { text: root.sub; font-size: 13px; color: Theme.dim; }
     }
     @children
@@ -208,6 +301,7 @@ export global App {
     callback wizard-apply();
     callback wizard-cancel();
     in property <string> import-notice;
+    in property <string> error-log-note;      // where the raw error detail is kept (error_text.rs)
     in property <string> firmware-status;
     callback firmware-check();
     // firmware update over BLE (firmware_ui.rs): 0 idle 1 downloading 2 starting 3 transferring 4 finalizing 5 done 6 error

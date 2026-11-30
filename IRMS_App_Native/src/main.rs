@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 // Native prototype with an isolated SQLite database and simulated or BLE input.
 use chrono::{DateTime, SecondsFormat, Utc};
+use error_text::Op;
 use irms_core::angle_math::Vec3;
 use irms_core::ble::{self, BleHost, BleState};
 use irms_core::calibration::{knee_signed, limb_angles, CalibrationProfile};
@@ -29,6 +30,7 @@ use wizard::Wizard;
 
 mod action_edit;
 mod action_ui;
+mod error_text;
 mod firmware_ui;
 mod instance;
 mod leg3d;
@@ -409,7 +411,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let live = ui.global::<Live>();
     let theme = ui.global::<Theme>();
 
-    // Prototype switches, mainly for snapshots: --style N, --night, --view N, --settings-tab N,
+    // Prototype switches, mainly for snapshots: --night, --view N, --settings-tab N,
     // --simulate (simulator instead of the real device), --connected, --calibrated, --mobility-demo, --wizard, --wizard-preset N, --run, --pose N, --search <text>, --db <path>, --action N, --inject-fault, --inject-slip S, --log, --snapshot-after S,
     // --snapshot <png>.
     let args: Vec<String> = std::env::args().collect();
@@ -492,10 +494,20 @@ fn main() -> Result<(), slint::PlatformError> {
     let mut store = match Store::open(arg_value(&args, "--db")) {
         Ok(store) => store,
         Err(error) => {
+            // The log goes next to the database, except next to the Tauri app's, which stays untouched.
+            if !error.contains("requires a separate database") {
+                let path = arg_value(&args, "--db")
+                    .or_else(|| store::default_path().map(|p| p.display().to_string()));
+                if let Some(path) = path {
+                    error_text::set_database(&path);
+                }
+            }
             storage_error(&ui, error);
             return ui.run();
         }
     };
+    error_text::set_database(&store.location);
+    app.set_error_log_note(error_text::log_note().into());
     // First launch after the update from the Tauri app: bring its records over (default store only).
     let mut import_notice = String::new();
     if arg_value(&args, "--db").is_none() {
@@ -508,9 +520,12 @@ fn main() -> Result<(), slint::PlatformError> {
                     );
                 }
                 Ok(None) => {}
-                Err(e) => storage_error(
-                    &ui,
-                    format!("匯入 Tauri 版資料失敗(原生資料庫未被更動):{e}"),
+                Err(e) => app.set_storage_error(
+                    format!(
+                        "匯入 Tauri 版資料失敗(原生資料庫未被更動):{}",
+                        error_text::report(Op::Storage, &e)
+                    )
+                    .into(),
                 ),
             }
         }
@@ -523,12 +538,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let stored_actions = store.actions().map_err(db_error)?;
     let mut preferences = preferences::PreferenceStore::open(&store.location);
     let saved = preferences.loaded.clone();
-    theme.set_style(int("--style").unwrap_or(saved.style).clamp(0, 2));
-    theme.set_night(if has("--day") {
-        false
-    } else {
-        has("--night") || saved.night
-    });
+    // --day / --night override the saved choice (including following Windows) for this run only.
+    theme.set_follow_system(!has("--day") && !has("--night") && saved.follow_system);
+    theme.set_manual_night(!has("--day") && (has("--night") || saved.night));
     app.set_pose_view(int("--pose").unwrap_or(saved.pose).clamp(0, 2));
     app.set_voice_enabled(if has("--no-voice") {
         false
@@ -643,7 +655,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     .iter()
                     .find(|x| Some(x.id) == target.id.parse().ok())
                     .map_or_else(|| "找不到這場療程".into(), |x| s.store.review(x)),
-                Err(e) => format!("讀取失敗：{e}"),
+                Err(e) => format!(
+                    "讀取失敗：{}",
+                    error_text::report(Op::Storage, &e.to_string())
+                ),
             };
             ui.global::<App>().set_review_summary(text.into());
             ui.global::<App>().set_export_notice("".into());
@@ -664,7 +679,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 Ok(rows) => match rows.iter().find(|x| Some(x.id) == target.id.parse().ok()) {
                     None => "找不到這場療程".to_string(),
                     Some(session) => match s.store.export_csv(session) {
-                        Err(e) => format!("匯出失敗:{e}"),
+                        Err(e) => format!("匯出失敗:{}", error_text::report(Op::Export, &e)),
                         Ok((name, text)) => match rfd::FileDialog::new()
                             .set_file_name(&name)
                             .add_filter("CSV", &["csv"])
@@ -673,12 +688,18 @@ fn main() -> Result<(), slint::PlatformError> {
                             None => String::new(),
                             Some(path) => match std::fs::write(&path, text) {
                                 Ok(()) => format!("已匯出:{}", path.display()),
-                                Err(e) => format!("匯出失敗:{e}"),
+                                Err(e) => format!(
+                                    "匯出失敗:{}",
+                                    error_text::report(Op::Export, &e.to_string())
+                                ),
                             },
                         },
                     },
                 },
-                Err(e) => format!("讀取失敗:{e}"),
+                Err(e) => format!(
+                    "讀取失敗:{}",
+                    error_text::report(Op::Storage, &e.to_string())
+                ),
             };
             ui.global::<App>().set_export_notice(notice.into());
         });
@@ -1099,7 +1120,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         );
                     }
                     "native:connect-failed" => {
-                        link.connect_error = payload.as_str().unwrap_or("連線失敗").to_string();
+                        link.connect_error =
+                            connect_failure_text(payload.as_str().unwrap_or_default());
                         link.reconnect_note.clear();
                         app.set_conn(0);
                     }
@@ -1114,14 +1136,24 @@ fn main() -> Result<(), slint::PlatformError> {
                         app.set_disconnecting(false);
                         app.set_session_locked(s.store.active());
                         if let Some(error) = payload["error"].as_str() {
-                            app.set_feedback_error(format!("裝置收尾失敗：{error}").into());
+                            app.set_feedback_error(
+                                format!("裝置收尾失敗：{}", error_text::report(Op::Device, error))
+                                    .into(),
+                            );
                         }
                     }
                     "native:feedback-error"
                         if payload["generation"].as_u64() == s.connection_generation =>
                     {
                         app.set_feedback_error(
-                            payload["message"].as_str().unwrap_or("裝置回饋失敗").into(),
+                            format!(
+                                "裝置回饋失敗：{}",
+                                error_text::report(
+                                    Op::Device,
+                                    payload["message"].as_str().unwrap_or_default()
+                                )
+                            )
+                            .into(),
                         );
                         if s.store.active() {
                             finish_session(&ui, &mut s, &sessions);
@@ -1130,7 +1162,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     "native:shutdown" => {
                         if let Some(error) = payload["error"].as_str() {
                             app.set_feedback_error(
-                                format!("裝置收尾失敗：{error}，可再次關閉重試").into(),
+                                format!(
+                                    "裝置收尾失敗：{}。可再次關閉重試",
+                                    error_text::report(Op::Device, error)
+                                )
+                                .into(),
                             );
                             s.closing = false;
                             app.set_closing(false);
@@ -1301,11 +1337,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     ("裝置未連線".into(), "請從右上角連線裝置".into(), 0)
                 }
             } else if let Some(code) = &hw_error {
-                (
-                    "感測器異常".into(),
-                    format!("裝置回報 {code},請檢查感測器接線後重新連線"),
-                    2,
-                )
+                ("感測器異常".into(), error_text::sensor_fault(code), 2)
             } else if matches!(
                 guidance,
                 Guidance::Hyperextension { .. } | Guidance::OverLimit { .. }
@@ -1515,10 +1547,14 @@ fn refresh_mobility(ui: &MainWindow, store: &Store) {
         movement_from_name, record_from_row, trend_with_breaks, TrendEntry,
     };
     let app = ui.global::<App>();
-    let Ok(rows) = store.mobility_rows() else {
-        app.set_mobility_latest("讀取活動度紀錄失敗".into());
-        app.set_mobility_history(ModelRc::default());
-        return;
+    let rows = match store.mobility_rows() {
+        Ok(rows) => rows,
+        Err(e) => {
+            let text = error_text::report(Op::Storage, &e.to_string());
+            app.set_mobility_latest(format!("讀取活動度紀錄失敗:{text}").into());
+            app.set_mobility_history(ModelRc::default());
+            return;
+        }
     };
     let records: Vec<_> = rows.iter().map(record_from_row).collect();
     let Some(latest) = records.first() else {
@@ -1682,7 +1718,8 @@ fn wire_wizard(ui: &MainWindow, sim: Rc<RefCell<Sim>>, started: Instant) {
             {
                 Ok(saved) => saved,
                 Err(e) => {
-                    s.wizard.status = format!("校準未能儲存:{e}");
+                    s.wizard.status =
+                        format!("校準未能儲存:{}", error_text::report(Op::Storage, &e));
                     s.wizard.tone = 2;
                     return;
                 }
@@ -1696,7 +1733,9 @@ fn wire_wizard(ui: &MainWindow, sim: Rc<RefCell<Sim>>, started: Instant) {
             app.set_wizard_open(false);
             refresh_mobility(&ui, &s.store);
             if !mobility_saved {
-                storage_error(&ui, "校準已套用,但活動度紀錄未能儲存");
+                ui.global::<App>().set_storage_error(
+                    "校準已套用,但活動度紀錄未能儲存。請重新量測一次(錯誤代碼 E-DB04)".into(),
+                );
             }
         });
     }
@@ -1815,8 +1854,13 @@ fn wire_wearing(ui: &MainWindow, sim: Rc<RefCell<Sim>>, started: Instant) {
             };
             // Stored first, like the wizard: a calibration that could not be recorded is not applied.
             if let Err(e) = s.store.apply_calibration(&fixed, None) {
-                ui.global::<App>()
-                    .set_wearing_note(format!("無法儲存歸零結果:{e}。可以不歸零直接開始。").into());
+                ui.global::<App>().set_wearing_note(
+                    format!(
+                        "無法儲存歸零結果:{}。可以不歸零直接開始。",
+                        error_text::report(Op::Storage, &e)
+                    )
+                    .into(),
+                );
                 return;
             }
             s.slip = SlipMonitor::new(Some(fixed.limbs.shin.hinge));
@@ -1877,8 +1921,9 @@ fn store_slip_correction(s: &mut Sim) -> Result<(), String> {
 }
 
 fn storage_error(ui: &MainWindow, error: impl std::fmt::Display) {
+    let text = error_text::report(Op::Storage, &error.to_string());
     ui.global::<App>()
-        .set_storage_error(format!("儲存或讀取失敗：{error}").into());
+        .set_storage_error(format!("儲存或讀取失敗：{text}").into());
 }
 
 /// UI 快照僅包含使用者偏好，不儲存連線、校準或療程暫態。
@@ -1887,8 +1932,8 @@ fn preference_snapshot(ui: &MainWindow) -> preferences::Preferences {
     let theme = ui.global::<Theme>();
     let id = app.get_active_action_id();
     preferences::Preferences {
-        style: theme.get_style(),
-        night: theme.get_night(),
+        night: theme.get_manual_night(),
+        follow_system: theme.get_follow_system(),
         pose: app.get_pose_view(),
         voice_enabled: app.get_voice_enabled(),
         action_id: (!id.is_empty()).then(|| id.to_string()),
@@ -1944,8 +1989,8 @@ fn reset_preferences(ui: &MainWindow, s: &mut Sim) -> Result<(), String> {
         preferences.reset(value.clone())?;
     }
     let theme = ui.global::<Theme>();
-    theme.set_style(value.style);
-    theme.set_night(value.night);
+    theme.set_manual_night(value.night);
+    theme.set_follow_system(value.follow_system);
     app.set_pose_view(value.pose);
     app.set_voice_enabled(value.voice_enabled);
     app.set_action_index(selected.map_or(-1, |i| i as i32));
@@ -1982,6 +2027,17 @@ const OTA_BUSY_NOTICE: &str = "韌體更新進行中:要停止請到「設定 �
 const RECONNECT_ATTEMPTS: u32 = 3;
 const RECONNECT_GAP: Duration = Duration::from_secs(3);
 
+/// Marks the failure payload of the auto-reconnect loop; the rest of it is the last attempt's raw error.
+const RECONNECT_FAILED: &str = "自動重新連線失敗:";
+
+/// What the banner shows for a `native:connect-failed` payload.
+fn connect_failure_text(payload: &str) -> String {
+    match payload.strip_prefix(RECONNECT_FAILED) {
+        Some(raw) => format!("{RECONNECT_FAILED}{}", error_text::report(Op::Connect, raw)),
+        None => error_text::report(Op::Connect, payload),
+    }
+}
+
 /// An unexpected link loss (not the wearer's disconnect, not the window closing) starts an auto-reconnect.
 fn should_auto_reconnect(reason: Option<&str>, disconnecting: bool, closing: bool) -> bool {
     reason == Some("notification_stream_ended") && !disconnecting && !closing
@@ -1997,6 +2053,7 @@ fn start_auto_reconnect_with(host: &NativeHost, attempts: u32, gap: Duration) {
     let epoch = h.epoch.fetch_add(1, Ordering::SeqCst) + 1;
     host.rt.spawn(async move {
         let current = || h.epoch.load(Ordering::SeqCst) == epoch;
+        let mut last_error = String::new();
         for attempt in 1..=attempts {
             if !current() {
                 return;
@@ -2012,6 +2069,8 @@ fn start_auto_reconnect_with(host: &NativeHost, attempts: u32, gap: Duration) {
                     if message.contains(irms_core::ble_lifecycle::CANCELLED) || !current() {
                         return;
                     }
+                    error_text::log(Op::Connect, &message);
+                    last_error = message;
                     if attempt < attempts {
                         tokio::time::sleep(gap).await;
                     }
@@ -2021,7 +2080,7 @@ fn start_auto_reconnect_with(host: &NativeHost, attempts: u32, gap: Duration) {
         if current() {
             h.emit_json(
                 "native:connect-failed",
-                json!("自動重新連線失敗:請確認裝置已通電並靠近電腦,再按「連線裝置」"),
+                json!(format!("{RECONNECT_FAILED}{last_error}")),
             );
         }
     });
@@ -2070,7 +2129,7 @@ fn start_session(ui: &MainWindow, s: &mut Sim, simulated: bool) {
     }
     let index = app.get_action_index() as usize;
     let Some(mut action) = s.actions.get(index).cloned() else {
-        storage_error(ui, "請先選擇動作");
+        app.set_storage_error("請先選擇動作".into());
         return;
     };
     let limits = match s.store.latest_range() {
@@ -2154,13 +2213,15 @@ fn finish_session_with_notice(
             outputs.saved(s.reps, s.voice_enabled);
         }
     }
-    if let Err(e) = store_slip_correction(s) {
-        storage_error(ui, format!("無法儲存自動修正後的校準:{e}"));
-    }
     let app = ui.global::<App>();
     app.set_save_pending(false);
     app.set_session_locked(false);
+    // Clear the earlier message before the steps below, which may each set their own.
     app.set_storage_error("".into());
+    if let Err(e) = store_slip_correction(s) {
+        let text = error_text::report(Op::Storage, &e);
+        app.set_storage_error(format!("無法儲存自動修正後的校準:{text}").into());
+    }
     if let Err(e) = refresh_history(ui, &s.store, sessions) {
         storage_error(ui, e);
     }
@@ -2681,6 +2742,7 @@ mod tests {
         );
         action_ui::exercise_crud_and_confirmation_flow(&ui);
         range_ui::exercise_flow(&ui);
+        a_failed_slip_correction_save_stays_on_screen(&ui);
 
         // 穿戴檢查：與校準一致時直接開始療程；位置不同時留在檢查畫面，由使用者決定。
         let profile = s.profile.clone().unwrap();
@@ -2747,6 +2809,25 @@ mod tests {
             Some(&Verdict::TooFar)
         );
         assert!(!s.store.active());
+    }
+
+    /// Part of the window test above (one window per test process).
+    fn a_failed_slip_correction_save_stays_on_screen(ui: &MainWindow) {
+        let store = Store::open(Some(":memory:".into())).unwrap();
+        let actions = store.actions().unwrap();
+        let mut s = Sim::new(store, actions);
+        let cfg = action_config(&s.actions, 0, AngleLimits::default());
+        s.profile = Some(pipeline::auto_calibrate(&s.rig, &cfg).unwrap());
+        let calibration = serde_json::to_value(&s.profile).unwrap();
+        let action = s.actions[0].clone();
+        s.store
+            .start_session(&action, &AngleLimits::default(), calibration, true)
+            .unwrap();
+        s.slip_corrected = Some(20.0);
+        s.store.fail_next_mutation_snapshot();
+        assert!(finish_session(ui, &mut s, &VecModel::default()));
+        let shown = ui.global::<App>().get_storage_error();
+        assert!(shown.starts_with("無法儲存自動修正後的校準:"), "{shown}");
     }
 
     #[test]

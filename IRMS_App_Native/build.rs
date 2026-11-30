@@ -3,7 +3,7 @@ fn main() {
     // 將版本與圖示寫入 Windows 執行檔，供檔案內容與安裝工具識別。
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         tauri_winres::WindowsResource::new()
-            .set_icon("../IRMS_App_Tauri/src-tauri/icons/icon.ico")
+            .set_icon("ui/assets/icon.ico")
             .set("ProductName", "IRMS Native Beta")
             .set("FileDescription", "IRMS Native Beta")
             .set("CompanyName", "IRMS Team")

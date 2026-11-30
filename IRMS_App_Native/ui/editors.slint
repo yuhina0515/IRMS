@@ -1,15 +1,16 @@
-import { Theme, Btn, Card, Field, App } from "theme.slint";
+import { Theme, Btn, Card, Field, Badge, Notice, App } from "theme.slint";
 
 export component ActionEditor inherits Rectangle {
     background: #000000.with-alpha(0.45);
     TouchArea { }
     Card {
         x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
-        width: min(640px,parent.width - 32px); height: 560px;
+        width: min(620px,parent.width - 32px); height: 560px;
         VerticalLayout {
-            padding: 24px; spacing: 12px;
+            padding: 22px; spacing: 10px;
             Text { text: App.editor-editing ? "編輯動作處方" : "新增動作處方"; font-size: 22px; font-weight: 700; color: Theme.ink; }
             Text { text: "個人舒適角度與極限範圍由量測設定，不隨動作改變。"; font-size: 13px; color: Theme.dim; wrap: word-wrap; }
+            Rectangle { height: 1px; background: Theme.border; }
             VerticalLayout { spacing: 4px;
                 Text { text: "動作名稱"; color: Theme.ink; font-size: 14px; }
                 Field { text <=> App.editor-name; placeholder: "輸入名稱"; }
@@ -18,28 +19,38 @@ export component ActionEditor inherits Rectangle {
                 Text { text: "說明"; color: Theme.ink; font-size: 14px; }
                 Field { text <=> App.editor-description; placeholder: "動作說明（選填）"; }
             }
-            HorizontalLayout { spacing: 8px;
-                Btn { text: "關節角度"; active: App.editor-trigger == 0; clicked => { App.editor-trigger = 0; } }
-                Btn { text: "肢段抬高"; active: App.editor-trigger == 1; clicked => { App.editor-trigger = 1; } }
-                Btn { text: "肢段後伸"; active: App.editor-trigger == 2; clicked => { App.editor-trigger = 2; } }
-            }
-            HorizontalLayout { spacing: 16px;
-                VerticalLayout { spacing: 4px;
-                    Text { text: "目標角度 · 10–170°"; color: Theme.ink; font-size: 14px; }
-                    Field { text <=> App.editor-target; }
-                }
-                VerticalLayout { spacing: 4px;
-                    Text { text: "容錯 · 1–30°"; color: Theme.ink; font-size: 14px; }
-                    Field { text <=> App.editor-tolerance; }
-                }
-                VerticalLayout { spacing: 4px;
-                    Text { text: "保持 · 0.5–20 秒"; color: Theme.ink; font-size: 14px; }
-                    Field { text <=> App.editor-hold; }
+            VerticalLayout { spacing: 4px;
+                Text { text: "判定類型"; color: Theme.ink; font-size: 14px; }
+                HorizontalLayout { spacing: 4px; alignment: start;
+                    Btn { text: "關節角度"; min-height: 36px; active: App.editor-trigger == 0; clicked => { App.editor-trigger = 0; } }
+                    Btn { text: "肢段抬高"; min-height: 36px; active: App.editor-trigger == 1; clicked => { App.editor-trigger = 1; } }
+                    Btn { text: "肢段後伸"; min-height: 36px; active: App.editor-trigger == 2; clicked => { App.editor-trigger = 2; } }
                 }
             }
-            Text { text: "超出有效範圍的數值會調整至界限內。"; color: Theme.dim; font-size: 13px; }
-            if App.editor-error != "": Text { text: App.editor-error; color: Theme.danger; font-size: 14px; wrap: word-wrap; }
+            Rectangle {
+                background: Theme.raised; border-radius: min(Theme.radius, 12px);
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    HorizontalLayout { spacing: 12px;
+                        VerticalLayout { spacing: 4px;
+                            Text { text: "目標角度 · 10–170°"; color: Theme.ink; font-size: 14px; }
+                            Field { text <=> App.editor-target; }
+                        }
+                        VerticalLayout { spacing: 4px;
+                            Text { text: "容錯 · 1–30°"; color: Theme.ink; font-size: 14px; }
+                            Field { text <=> App.editor-tolerance; }
+                        }
+                        VerticalLayout { spacing: 4px;
+                            Text { text: "保持 · 0.5–20 秒"; color: Theme.ink; font-size: 14px; }
+                            Field { text <=> App.editor-hold; }
+                        }
+                    }
+                    Text { text: "超出有效範圍的數值會調整至界限內。"; color: Theme.dim; font-size: 13px; }
+                }
+            }
+            if App.editor-error != "": Notice { text: App.editor-error; kind: 2; }
             Rectangle { vertical-stretch: 1; }
+            Rectangle { height: 1px; background: Theme.border; }
             HorizontalLayout { spacing: 12px;
                 Btn { text: "取消"; clicked => { App.cancel-editor(); } }
                 Rectangle { horizontal-stretch: 1; }
@@ -54,16 +65,20 @@ export component MutationConfirmation inherits Rectangle {
     TouchArea { }
     Card {
         x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
-        width: min(540px,parent.width - 32px); height: 300px;
-        VerticalLayout { padding: 24px; spacing: 16px;
-            Text { text: App.confirmation-title; font-size: 22px; font-weight: 700; color: Theme.ink; }
+        width: min(480px,parent.width - 32px); height: 256px;
+        VerticalLayout { padding: 22px; spacing: 12px;
+            HorizontalLayout { spacing: 12px;
+                VerticalLayout { alignment: center; Badge { kind: 2; size: 32px; } }
+                Text { text: App.confirmation-title; font-size: 20px; font-weight: 700; color: Theme.ink; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+            }
             Text { text: App.confirmation-message; font-size: 15px; color: Theme.dim; wrap: word-wrap; }
-            if App.confirmation-error != "": Text { text: App.confirmation-error; font-size: 14px; color: Theme.danger; wrap: word-wrap; }
+            if App.confirmation-error != "": Notice { text: App.confirmation-error; kind: 2; }
             Rectangle { vertical-stretch: 1; }
+            Rectangle { height: 1px; background: Theme.border; }
             HorizontalLayout { spacing: 12px;
                 Btn { text: "取消"; clicked => { App.cancel-confirmation(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Btn { text: "確認"; ink: Theme.danger; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.confirm-mutation(); } }
+                Btn { text: "確認"; primary: true; destructive: true; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.confirm-mutation(); } }
             }
         }
     }

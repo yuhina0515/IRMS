@@ -5,6 +5,7 @@
 //! (`%APPDATA%\com.irms.app.tauri\irms.sqlite`): default `%LOCALAPPDATA%\irms-native-prototype\irms.sqlite`,
 //! or the path given with `--db` (`:memory:` keeps nothing).
 
+use crate::error_text::{self, Op};
 use chrono::{DateTime, Local, Utc};
 use irms_core::calibration::CalibrationProfile;
 use irms_core::db::{
@@ -51,13 +52,18 @@ pub fn tauri_db_path() -> Option<PathBuf> {
     )
 }
 
-fn default_path() -> Option<PathBuf> {
+pub fn default_path() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     Some(
         PathBuf::from(base)
             .join("irms-native-prototype")
             .join("irms.sqlite"),
     )
+}
+
+/// A database failure on its way to the window: mapped, with the detail logged.
+fn db_error(error: rusqlite::Error) -> String {
+    error_text::report(Op::Storage, &error.to_string())
 }
 
 impl Store {
@@ -92,7 +98,7 @@ impl Store {
         let existing = match id {
             Some(id) => Some(
                 self.actions()
-                    .map_err(|e| e.to_string())?
+                    .map_err(db_error)?
                     .into_iter()
                     .find(|a| a.id == id)
                     .ok_or("找不到此動作")?,
@@ -100,19 +106,14 @@ impl Store {
             None => None,
         };
         let input = draft.validated(existing.as_ref())?;
-        let transaction = self
-            .conn
-            .unchecked_transaction()
-            .map_err(|e| e.to_string())?;
+        let transaction = self.conn.unchecked_transaction().map_err(db_error)?;
         let saved = match id {
             Some(id) => actions_repo::update(&transaction, id, &input),
             None => actions_repo::create(&transaction, &input),
         }
-        .map_err(|e| e.to_string())?;
-        let actions = self
-            .mutation_actions(&transaction)
-            .map_err(|e| e.to_string())?;
-        transaction.commit().map_err(|e| e.to_string())?;
+        .map_err(db_error)?;
+        let actions = self.mutation_actions(&transaction).map_err(db_error)?;
+        transaction.commit().map_err(db_error)?;
         Ok(ActionChange {
             saved: Some(saved),
             actions,
@@ -120,23 +121,13 @@ impl Store {
     }
     pub fn delete_action(&self, id: i64) -> Result<ActionChange, String> {
         self.allow_mutation()?;
-        if !self
-            .actions()
-            .map_err(|e| e.to_string())?
-            .iter()
-            .any(|a| a.id == id)
-        {
+        if !self.actions().map_err(db_error)?.iter().any(|a| a.id == id) {
             return Err("找不到此動作".into());
         }
-        let transaction = self
-            .conn
-            .unchecked_transaction()
-            .map_err(|e| e.to_string())?;
-        actions_repo::delete(&transaction, id).map_err(|e| e.to_string())?;
-        let actions = self
-            .mutation_actions(&transaction)
-            .map_err(|e| e.to_string())?;
-        transaction.commit().map_err(|e| e.to_string())?;
+        let transaction = self.conn.unchecked_transaction().map_err(db_error)?;
+        actions_repo::delete(&transaction, id).map_err(db_error)?;
+        let actions = self.mutation_actions(&transaction).map_err(db_error)?;
+        transaction.commit().map_err(db_error)?;
         Ok(ActionChange {
             saved: None,
             actions,
@@ -144,15 +135,10 @@ impl Store {
     }
     pub fn restore_actions(&self) -> Result<ActionChange, String> {
         self.allow_mutation()?;
-        let transaction = self
-            .conn
-            .unchecked_transaction()
-            .map_err(|e| e.to_string())?;
-        actions_repo::replace_defaults_in(&transaction).map_err(|e| e.to_string())?;
-        let actions = self
-            .mutation_actions(&transaction)
-            .map_err(|e| e.to_string())?;
-        transaction.commit().map_err(|e| e.to_string())?;
+        let transaction = self.conn.unchecked_transaction().map_err(db_error)?;
+        actions_repo::replace_defaults_in(&transaction).map_err(db_error)?;
+        let actions = self.mutation_actions(&transaction).map_err(db_error)?;
+        transaction.commit().map_err(db_error)?;
         Ok(ActionChange {
             saved: None,
             actions,
@@ -253,13 +239,13 @@ impl Store {
         self.allow_mutation()?;
         angle_ranges_repo::add(&self.conn, input)
             .map(|_| ())
-            .map_err(|e| e.to_string())
+            .map_err(db_error)
     }
 
     /// Deletes one measurement; the next newer-or-older record then becomes the one in force.
     pub fn delete_range(&self, id: i64) -> Result<(), String> {
         self.allow_mutation()?;
-        angle_ranges_repo::delete(&self.conn, id).map_err(|e| e.to_string())
+        angle_ranges_repo::delete(&self.conn, id).map_err(db_error)
     }
 
     /// One-time import of the Tauri app's records, on the first launch after the update. Only into a
@@ -313,6 +299,10 @@ impl Store {
         mobility: Option<&MobilityRecordInput>,
     ) -> Result<bool, String> {
         self.allow_mutation()?;
+        #[cfg(test)]
+        if self.fail_mutation_snapshot.replace(false) {
+            return Err("injected failure".into());
+        }
         let json = serde_json::to_string(profile).map_err(|e| e.to_string())?;
         calibration_repo::add(
             &mut self.conn,
@@ -516,7 +506,12 @@ timestamp,kneeAngle,thighAngle,shinAngle,kneeRoll,thighRoll,shinRoll
         let readings = match sessions_repo::get_data(&self.conn, session.id, None) {
             Ok(r) if !r.is_empty() => r,
             Ok(_) => return "這場沒有儲存的讀數".into(),
-            Err(e) => return format!("讀取失敗:{e}"),
+            Err(e) => {
+                return format!(
+                    "讀取失敗:{}",
+                    error_text::report(Op::Storage, &e.to_string())
+                )
+            }
         };
         let trigger = session
             .trigger_type
