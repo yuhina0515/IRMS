@@ -6,6 +6,7 @@
 //! wearing check or editor); the installer then closes this app politely, installs silently and starts
 //! the new version.
 
+use crate::error_text::{self, Op};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -100,10 +101,16 @@ impl Updater {
                             let text = format!("v{} 已下載並驗證簽章,可以安裝", installer.version);
                             (Phase::Ready(installer), text)
                         }
-                        Err(e) => (Phase::Idle, format!("更新失敗:{e}")),
+                        Err(e) => {
+                            let text = error_text::report(Op::Update, &e);
+                            (Phase::Idle, format!("更新失敗:{text}"))
+                        }
                     }
                 }
-                Err(e) => (Phase::Idle, format!("檢查更新失敗:{e}")),
+                Err(e) => {
+                    let text = error_text::report(Op::Update, &e);
+                    (Phase::Idle, format!("檢查更新失敗:{text}"))
+                }
             };
             let mut inner = this.lock();
             inner.phase = outcome.0;
@@ -138,7 +145,7 @@ impl Updater {
                 // Back to idle with a pause: staying "ready" made the timer retry every tick.
                 inner.phase = Phase::Idle;
                 inner.next_check = Instant::now() + RETRY_AFTER_FAILURE;
-                inner.status = format!("無法安裝更新:{e}");
+                inner.status = format!("無法安裝更新:{}", error_text::report(Op::Update, &e));
             }
         }
     }

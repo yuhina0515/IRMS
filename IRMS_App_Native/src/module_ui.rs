@@ -5,6 +5,7 @@
 //! quick and run on the UI thread. A content pack applies the moment it is installed: tips are read
 //! again right away, so no restart is needed. Any failure leaves the previous content in place.
 
+use crate::error_text::{self, Op};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -97,7 +98,7 @@ fn tone(status: Status) -> i32 {
 
 fn note(row: &ModuleRow) -> String {
     match (&row.last_error, row.status) {
-        (Some(e), _) => e.clone(),
+        (Some(e), _) => error_text::report(Op::Modules, e),
         (None, Status::Builtin) => "目前使用內建內容".into(),
         (None, Status::Disabled) => "已停用,使用內建內容".into(),
         (None, Status::RolledBackFrom) if row.installed.is_none() => {
@@ -245,7 +246,10 @@ impl Modules {
             inner.generation += 1;
             inner.status = failure
                 .as_ref()
-                .map(|e| format!("自動更新失敗,仍使用原本的內容:{e}"))
+                .map(|e| {
+                    let text = error_text::report(Op::Modules, e);
+                    format!("自動更新失敗,仍使用原本的內容:{text}")
+                })
                 .unwrap_or_default();
             if failure.is_some() {
                 inner.next_check = Instant::now() + RETRY_AFTER_FAILURE;
@@ -278,7 +282,8 @@ impl Modules {
             let mut inner = self.lock();
             inner.next_check = Instant::now() + RETRY_AFTER_FAILURE;
             drop(inner);
-            self.note_change(format!("自動更新失敗,仍使用原本的內容:{e}"));
+            let text = error_text::report(Op::Modules, &e);
+            self.note_change(format!("自動更新失敗,仍使用原本的內容:{text}"));
         } else if done > 0 {
             self.note_change(format!("已自動更新 {done} 個內容套件"));
         }
@@ -318,7 +323,10 @@ impl Modules {
                     }
                     this.finish(text);
                 }
-                Err(e) => this.finish(format!("檢查更新失敗,沿用已安裝的內容:{e}")),
+                Err(e) => this.finish(format!(
+                    "檢查更新失敗,沿用已安裝的內容:{}",
+                    error_text::report(Op::Modules, &e)
+                )),
             }
         });
     }
@@ -351,7 +359,10 @@ impl Modules {
         runtime.spawn(async move {
             match modules::download_and_install(&this.registry, &index, &id).await {
                 Ok(()) => this.finish(format!("已更新到 v{version},立即生效")),
-                Err(e) => this.finish(format!("更新失敗,仍使用原本的內容:{e}")),
+                Err(e) => this.finish(format!(
+                    "更新失敗,仍使用原本的內容:{}",
+                    error_text::report(Op::Modules, &e)
+                )),
             }
         });
     }
@@ -380,7 +391,7 @@ impl Modules {
                 }
                 .into(),
             ),
-            Err(e) => self.note_change(e),
+            Err(e) => self.note_change(error_text::report(Op::Modules, &e)),
         }
     }
 
@@ -391,7 +402,7 @@ impl Modules {
         self.clear_auto_work();
         match self.registry.rollback(id) {
             Ok(v) => self.note_change(format!("已退回 v{v}")),
-            Err(e) => self.note_change(e),
+            Err(e) => self.note_change(error_text::report(Op::Modules, &e)),
         }
     }
 
@@ -403,7 +414,7 @@ impl Modules {
         let offered = self.lock().index.entries.clone();
         match self.registry.reset_all(&offered) {
             Ok(()) => self.note_change("已全部還原為內建內容".into()),
-            Err(e) => self.note_change(e),
+            Err(e) => self.note_change(error_text::report(Op::Modules, &e)),
         }
     }
 

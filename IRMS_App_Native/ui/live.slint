@@ -95,7 +95,8 @@ export component LiveView inherits VerticalLayout {
 
     // Coaching band. The danger state is instant (no animation) and gets a heavy frame.
     band := Rectangle {
-        height: root.compact ? 62px : 68px;
+        // Grows for a two-line message (an error with its hint and code) instead of clipping it.
+        height: max(root.compact ? 62px : 68px, words.preferred-height + 16px);
         border-radius: Theme.radius;
         property <color> tone: Live.coach-tone == 1 ? Theme.good : Live.coach-tone == 2 ? Theme.danger : Live.coach-tone == 3 ? Theme.warn : Theme.dim;
         background: Live.coach-tone == 0 ? Theme.surface : Live.coach-tone == 1 ? Theme.good-bg : Live.coach-tone == 2 ? Theme.danger-bg : Theme.warn-bg;
@@ -108,7 +109,7 @@ export component LiveView inherits VerticalLayout {
                 if Live.coach-tone != 0: Badge { kind: Live.coach-tone; size: 30px; }
                 if Live.coach-tone == 0: Rectangle { width: 30px; height: 30px; border-radius: 15px; border-width: 3px; border-color: Theme.edge; }
             }
-            VerticalLayout {
+            words := VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
                 Text { text: Live.coach-title; font-size: 23px; font-weight: Live.coach-tone == 2 ? 800 : 700; color: Theme.ink; }

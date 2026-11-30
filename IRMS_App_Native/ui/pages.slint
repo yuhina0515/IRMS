@@ -464,7 +464,7 @@ export component SettingsView inherits VerticalLayout {
     property <int> tab <=> App.settings-tab;
     property <int> modules-view: 0;
     property <[string]> tabs: ["裝置與連線", "校準", "顯示與偏好", "軟體與韌體", "模組", "資料與隱私"];
-    property <[string]> subs: ["連線狀態與判定協定", "零位、屈曲軸與佩戴方向", "外觀、日夜、語音與偏好儲存", "版本與更新", "可獨立更新的內容套件", "本機紀錄與遙測"];
+    property <[string]> subs: ["連線狀態與判定協定", "零位、屈曲軸與佩戴方向", "日夜、語音與偏好儲存", "版本與更新", "可獨立更新的內容套件", "本機紀錄與遙測"];
     PageHead { title: "系統設定"; sub: "裝置準備、資料選擇,都有各自的位置。"; }
     Card {
         vertical-stretch: 1;
@@ -541,23 +541,13 @@ export component SettingsView inherits VerticalLayout {
                             VerticalLayout { alignment: center; Btn { text: "3D 姿態"; active: App.pose-view == 1; clicked => { App.pose-view = 1; } } }
                         }
                     }
-                    Setting {
-                        title: "外觀";
-                        sub: "柔和陪伴為 2026-11-16 選定的風格;其餘兩種保留供比較。";
-                        HorizontalLayout {
-                            spacing: 6px;
-                            VerticalLayout { alignment: center; Btn { text: "柔和陪伴"; active: Theme.style == 1; clicked => { Theme.style = 1; } } }
-                            VerticalLayout { alignment: center; Btn { text: "Workbook"; active: Theme.style == 0; clicked => { Theme.style = 0; } } }
-                            VerticalLayout { alignment: center; Btn { text: "深色工作室"; active: Theme.style == 2; clicked => { Theme.style = 2; } } }
-                        }
-                    }
                     Rectangle { height: 1px; background: Theme.border; }
                     Setting {
                         title: "語音提示"; sub: App.voice-status;
                         VerticalLayout { alignment: center; Btn { text: App.voice-enabled ? "已開啟" : "已關閉"; active: App.voice-enabled; clicked => { App.voice-enabled = !App.voice-enabled; } } }
                     }
                     Rectangle { height: 1px; background: Theme.border; }
-                    Setting { title: "偏好儲存"; sub: App.preferences-status == "" ? "外觀、語音、姿態與選用處方會保留至下次啟動。" : App.preferences-status;
+                    Setting { title: "偏好儲存"; sub: App.preferences-status == "" ? "日夜、語音、姿態與選用處方會保留至下次啟動。" : App.preferences-status;
                         HorizontalLayout { spacing: 6px;
                             if App.preferences-can-retry: VerticalLayout { alignment: center; Btn { text: "重試"; clicked => { App.retry-preferences(); } } }
                             VerticalLayout { alignment: center; Btn { text: "重設偏好"; quiet: true; destructive: true; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-reset-preferences(); } } }
@@ -635,13 +625,13 @@ export component SettingsView inherits VerticalLayout {
                             Btn { text: "全部還原為內建"; min-height: 36px; quiet: true; destructive: true; enabled: !App.module-busy; clicked => { App.module-reset(); } }
                         }
                         for row in App.module-rows: Rectangle {
-                            height: 60px; border-radius: min(Theme.radius, 12px); background: Theme.raised.with-alpha(0.5);
+                            min-height: 60px; border-radius: min(Theme.radius, 12px); background: Theme.raised.with-alpha(0.5);
                             HorizontalLayout {
                                 padding-left: 14px; padding-right: 10px; spacing: 10px;
                                 VerticalLayout {
                                     horizontal-stretch: 1; alignment: center;
                                     Text { text: row.name; font-size: 15px; font-weight: 700; color: Theme.ink; overflow: elide; }
-                                    Text { text: row.note; font-size: 12px; color: Theme.dim; overflow: elide; }
+                                    Text { text: row.note; font-size: 12px; color: Theme.dim; wrap: word-wrap; }
                                     Text { text: (row.installed != "" ? "已裝 " + row.installed : "") + (row.available != "" ? (row.installed != "" ? " · " : "") + "可用 " + row.available : ""); font-size: 11px; color: Theme.dim; overflow: elide; }
                                 }
                                 VerticalLayout { alignment: center; Chip { text: row.status; tone: row.tone == 0 ? Theme.good : row.tone == 1 ? Theme.accent : row.tone == 2 ? Theme.warn : Theme.dim; } }
@@ -674,7 +664,7 @@ export component SettingsView inherits VerticalLayout {
                 if root.tab == 5: VerticalLayout {
                     spacing: 14px;
                     if App.import-notice != "": Notice { text: App.import-notice; kind: 1; }
-                    Setting { title: "本機紀錄"; sub: "療程儲存在原生測試版的獨立資料庫,重新開啟後仍保留;不會讀寫 Tauri 版資料庫。"; VerticalLayout { alignment: center; Chip { text: "本機儲存"; tone: Theme.good; } } }
+                    Setting { title: "本機紀錄"; sub: "療程儲存在原生測試版的獨立資料庫,重新開啟後仍保留;不會讀寫 Tauri 版資料庫。" + (App.error-log-note == "" ? "" : "\n" + App.error-log-note); VerticalLayout { alignment: center; Chip { text: "本機儲存"; tone: Theme.good; } } }
                     Rectangle { height: 1px; background: Theme.border; }
                     // Disclosure first, then the choice; neither option is pushed as the primary one.
                     Rectangle {
