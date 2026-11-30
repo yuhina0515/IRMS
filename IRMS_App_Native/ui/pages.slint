@@ -375,6 +375,8 @@ component ShareTool inherits VerticalLayout {
                 property <int> wanted-page: 0;
                 // Clamped, so removing the last viewer of the last page falls back one page.
                 property <int> page: min(self.wanted-page, self.pages - 1);
+                // Forget the old page too, or a later join would jump forward under the pointer.
+                changed pages => { self.wanted-page = min(self.wanted-page, self.pages - 1); }
                 for v[i] in App.share-viewers: HorizontalLayout {
                     property <bool> on-page: floor(i / viewers.per-page) == viewers.page;
                     x: 0px; y: mod(i, viewers.per-page) * 32px;

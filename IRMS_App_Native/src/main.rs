@@ -2742,6 +2742,7 @@ mod tests {
         );
         action_ui::exercise_crud_and_confirmation_flow(&ui);
         range_ui::exercise_flow(&ui);
+        share_ui::exercise_viewer_refresh(&ui);
         a_failed_slip_correction_save_stays_on_screen(&ui);
 
         // 穿戴檢查：與校準一致時直接開始療程；位置不同時留在檢查畫面，由使用者決定。

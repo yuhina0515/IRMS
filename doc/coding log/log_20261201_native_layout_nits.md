@@ -22,3 +22,17 @@ Clicking through all 7 pages sent a kick for each of the 20 viewers, and shrinki
 fell back to page 6.
 
 Not verified: a real window, 125%/150% scaling, night colors, a real share session with viewers.
+
+## Review follow-up
+
+Three review findings, fixed on the same branch:
+
+- The viewer model was replaced on every tick, so a click on 「移出」 spanning a tick sent nothing. It is now
+  replaced only when the list changes (`share_ui.rs`, covered inside the existing window test).
+- The wanted viewer page stayed stale after clamping, so a later join jumped forward. It is clamped when the page
+  count changes.
+- The confirmation card had no height limit. It now stops 32px short of the window and the message is elided.
+
+Verification: fmt, clippy `-D warnings`, `cargo test`; temporary off-screen renders at 1024x680 (very long CJK and
+unbroken Latin names; 9 -> 6 -> 7 viewers from the last page, then 移出 hit the viewer shown on page 2).
+Still open: the page size follows the free height, so a notice appearing or clearing also moves rows between pages.

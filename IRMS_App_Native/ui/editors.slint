@@ -66,14 +66,15 @@ export component MutationConfirmation inherits Rectangle {
     Card {
         x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
         width: min(480px,parent.width - 32px);
-        // Grows with a long message or error, so the buttons stay inside the card.
-        height: max(256px, body.preferred-height);
+        // Grows with a long message or error up to the window, so the buttons stay inside the card.
+        height: min(max(256px, body.preferred-height), parent.height - 32px);
         body := VerticalLayout { padding: 22px; spacing: 12px;
             HorizontalLayout { spacing: 12px;
                 VerticalLayout { alignment: center; Badge { kind: 2; size: 32px; } }
                 Text { text: App.confirmation-title; font-size: 20px; font-weight: 700; color: Theme.ink; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
             }
-            Text { text: App.confirmation-message; font-size: 15px; color: Theme.dim; wrap: word-wrap; }
+            // Gives way (elided) at the window limit: the message carries the action name, which has no useful length limit.
+            Text { text: App.confirmation-message; font-size: 15px; color: Theme.dim; wrap: word-wrap; overflow: elide; min-height: 0px; }
             if App.confirmation-error != "": Notice { text: App.confirmation-error; kind: 2; }
             Rectangle { vertical-stretch: 1; }
             Rectangle { height: 1px; background: Theme.border; }
