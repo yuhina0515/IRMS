@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds the debug-signed Android APK (arm64-v8a and x86_64).
+Builds the Android APK (arm64-v8a and x86_64): debug-signed by default, release-signed with -Release.
 
 .DESCRIPTION
 1. cargo builds libirms_android.so for each ABI with the NDK toolchain.
@@ -8,17 +8,36 @@ Builds the debug-signed Android APK (arm64-v8a and x86_64).
    Cargo.lock; Peripheral.java gets the MTU request patch below.
 3. Gradle packages the APK.
 
+-Release builds the pre-release APK (application id com.irms.app.native, assembleRelease, minify off)
+and copies it to build\release\IRMS_Android_<version>.apk with a .sha256 file. It needs
+IRMS_ANDROID_KEYSTORE (path of the release .jks) and IRMS_ANDROID_KEYSTORE_PASSWORD in the
+environment of this process, and fails before building when either is missing. Optional:
+IRMS_ANDROID_KEY_ALIAS (default irms). The password is never written anywhere by this script.
+
+versionCode (release) = ((major * 100 + minor) * 100 + patch) * 100 + slot, so it only grows with
+the version. slot: no pre-release = 99, beta.N = N (1-49), rc.N = 50 + N (1-49). Example:
+1.3.0-beta.20 -> 1030020; 1.3.0 -> 1030099. Other pre-release shapes are rejected.
+
 Needs: Rust Android targets, Android SDK with NDK, JDK 17+. ANDROID_HOME, NDK_HOME and JAVA_HOME
 override the defaults of this workstation.
 #>
 [CmdletBinding()]
 param(
     [string[]]$Abi = @('arm64-v8a', 'x86_64'),
-    [int]$MinSdk = 26
+    [int]$MinSdk = 26,
+    [switch]$Release
 )
 $ErrorActionPreference = 'Stop'
 
 $android = $PSScriptRoot
+if ($Release) {
+    if (-not $env:IRMS_ANDROID_KEYSTORE -or -not (Test-Path -LiteralPath $env:IRMS_ANDROID_KEYSTORE -PathType Leaf)) {
+        throw 'Release build: set IRMS_ANDROID_KEYSTORE to the release keystore (.jks) first.'
+    }
+    if (-not $env:IRMS_ANDROID_KEYSTORE_PASSWORD) {
+        throw 'Release build: set IRMS_ANDROID_KEYSTORE_PASSWORD in this process first.'
+    }
+}
 $crate = Split-Path $android -Parent
 if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = 'E:\Android\Sdk' }
 if (-not $env:NDK_HOME) { $env:NDK_HOME = Join-Path $env:ANDROID_HOME 'ndk\27.0.12077973' }
@@ -155,12 +174,40 @@ $text = Edit-Once $text '(?m)^    private class Callback extends BluetoothGattCa
 Set-Content $peripheral $text -NoNewline
 
 $version = ($meta.packages | Where-Object { $_.name -eq 'irms_app_native' }).version
+function Get-VersionCode([string]$Version) {
+    if ($Version -notmatch '^(\d{1,2})\.(\d{1,2})\.(\d{1,2})(?:-(beta|rc)\.(\d{1,2}))?$') {
+        throw "Version '$Version' does not fit the versionCode scheme (major.minor.patch[-beta.N|-rc.N])"
+    }
+    $slot = 99
+    if ($Matches[4] -eq 'beta') { $slot = [int]$Matches[5] }
+    elseif ($Matches[4] -eq 'rc') { $slot = 50 + [int]$Matches[5] }
+    if ($slot -lt 1 -or $slot -gt 99) { throw "Pre-release number out of range in '$Version'" }
+    return ((([int]$Matches[1] * 100 + [int]$Matches[2]) * 100 + [int]$Matches[3]) * 100 + $slot)
+}
 Write-Host "== gradle"
 Push-Location $android
 try {
-    & .\gradlew.bat --no-daemon "-PirmsVersion=$version" :app:assembleDebug
+    if ($Release) {
+        $code = Get-VersionCode $version
+        & .\gradlew.bat --no-daemon "-PirmsVersion=$version" "-PirmsRelease=true" "-PirmsVersionCode=$code" :app:assembleRelease
+    }
+    else {
+        & .\gradlew.bat --no-daemon "-PirmsVersion=$version" :app:assembleDebug
+    }
     if ($LASTEXITCODE -ne 0) { throw 'gradle failed' }
 }
 finally { Pop-Location }
-$apk = Join-Path $android 'app\build\outputs\apk\debug\app-debug.apk'
+if ($Release) {
+    $built = Join-Path $android 'app\build\outputs\apk\release\app-release.apk'
+    $outDir = Join-Path $android 'build\release'
+    New-Item -ItemType Directory -Force $outDir | Out-Null
+    $apk = Join-Path $outDir "IRMS_Android_$version.apk"
+    Copy-Item $built $apk -Force
+    $hash = (Get-FileHash $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText("$apk.sha256", "$hash  $(Split-Path $apk -Leaf)`n")
+    Write-Host "SHA-256: $hash  versionCode: $code"
+}
+else {
+    $apk = Join-Path $android 'app\build\outputs\apk\debug\app-debug.apk'
+}
 Write-Host "APK: $apk ($([math]::Round((Get-Item $apk).Length / 1MB, 1)) MB)"

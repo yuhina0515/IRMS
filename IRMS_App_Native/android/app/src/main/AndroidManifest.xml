@@ -17,7 +17,7 @@
         android:allowBackup="false"
         android:hasCode="true"
         android:icon="@drawable/ic_launcher"
-        android:label="IRMS Dev"
+        android:label="${appLabel}"
         android:theme="@style/Theme.Irms">
         <!-- Portrait only for now. configChanges keeps the activity (and the program) alive; every
              documented value is listed. RestartActivity covers the changes that still rebuild it. -->

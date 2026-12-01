@@ -21,6 +21,7 @@ description: IRMS 專案導覽首頁(Obsidian 起始頁)
 | [[ROADMAP\|📍 架構與代碼計畫]] | 架構決策 (D1–D6) 與 Phase 0–5 開發路線圖 |
 
 ## ⚠ 目前狀態速記
+- 2026-12-02:Android 原生版 1.3.0-beta.20 簽章 APK 已備妥(id `com.irms.app.native`,雙 ABI,v2/v3 簽章;分支 `release/android-v1.3.0-beta.20`);僅模擬器驗證,arm64 未執行、無實機與真實藍牙測試,未推送、未發布。[[log_20261202_android_beta20_prepare]]
 - 2026-12-01:原生版 Android 里程碑 1(分支 `feat/native-android`,draft PR #42,未合併、未發布):模擬器可啟動、掃描與跑模擬療程;切到背景會結束療程並關閉警報;實體手機藍牙未驗證。[[log_20261201_native_android_milestone1]]
 - 2026-12-02:原生 v1.3.0-beta.20 已備妥(程式拆成函式庫加薄啟動器以供 Android 共用;藍牙連線可從請求當下取消,取消或手動中斷後不再自動重連;僅測試驗證,Windows 上無預期的可見變化),已簽署未上傳,待合併後發布。[[log_20261202_native_beta20_prepare]]
 - 2026-12-01:原生 v1.3.0-beta.19 已備妥(三處版面裁切、即時分享觀看者分頁與「移出」點擊修正;僅測試與離屏畫面驗證),待合併後發布。[[log_20261201_native_beta19_prepare]]
