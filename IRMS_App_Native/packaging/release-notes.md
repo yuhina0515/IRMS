@@ -1,8 +1,10 @@
-IRMS v1.3.0-beta.19 is the nineteenth Windows x64 installer for the Rust/Slint native application.
+IRMS v1.3.0-beta.20 is the twentieth Windows x64 installer for the Rust/Slint native application.
 
-Download `IRMS_1.3.0-beta.19_x64-setup.exe`. This current-user installer adds desktop and Start menu shortcuts and an uninstaller. Installed by hand it runs alongside the Tauri application; installed by the updater it replaces it. No WebView2 installation is required.
+Download `IRMS_1.3.0-beta.20_x64-setup.exe`. This current-user installer adds desktop and Start menu shortcuts and an uninstaller. Installed by hand it runs alongside the Tauri application; installed by the updater it replaces it. No WebView2 installation is required.
 
 The app starts in real device (Bluetooth) mode; an **IRMS Simulator Demo** Start menu entry (`--simulate`) starts the simulator. Calibration accuracy and feedback acceptance on a worn device remain incomplete; this release does not yet have feature parity with Tauri. Simulated readings are not real measurements.
+
+**New since beta.19** (no visible change on Windows is intended; verified by unit tests and the CI only, not in a real window or on a device): (1) The program was split into a library and a thin launcher so that the same code also builds for Android; an Android test build now exists as a separate pre-release and is not part of this installer or its updates. (2) A Bluetooth connection attempt can now be cancelled from the moment it is requested; before, a cancel pressed just as an attempt was starting could be missed, and an automatic reconnect could still run after you disconnected. This code is shared with the Windows app, so check connect, cancel and reconnect after updating.
 
 **New since beta.18** (layout and live-share fixes; verified by tests and off-screen renders at 1024×680 only, not in a real window, a real share session or on a device): (1) A confirmation dialog with a long message or an error keeps 取消 and 確認 inside the card; a very long message is shortened with an ellipsis. (2) Usage tips have their own view, 設定 → 模組 → 使用提示, next to 內建功能, so they are no longer cut off. (3) 工具 → 即時分享: the viewer list is paged, so every viewer can be reached and removed, and 停止分享 now sits beside the share code. (4) A click on 移出 is no longer lost when the app refreshes during the click. Known limit: when a notice appears or clears, viewers can move between pages.
 
