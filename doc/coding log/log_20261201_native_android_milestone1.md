@@ -34,7 +34,7 @@ Self-update, firmware install, live share, voice, Tauri import, landscape.
 ## Open decisions
 Final application id and release signing; Slint licence for mobile; foreground service.
 
-## Follow-up: connect race, CSV export, bench checklist (uncommitted)
+## Follow-up: connect race, CSV export, bench checklist
 - Connect attempts (manual and auto-reconnect) are reserved when requested, so a later stop or
   cancel retires them (`ble_reserve_connect` in `IRMS_Core`).
 - CSV export through `ACTION_CREATE_DOCUMENT`, one at a time; refused while a session, connection or
