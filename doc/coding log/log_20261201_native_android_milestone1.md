@@ -13,13 +13,15 @@ Detail: `doc/plans/2026-12-01-native-android-milestone1.md`. Draft PR #42, branc
 - Debug APK (arm64-v8a, x86_64) via `IRMS_App_Native/android/build-apk.ps1`; phone portrait layout.
 - Shared code moved from `main.rs` to `lib.rs`; `main.rs` is a thin desktop wrapper.
 - Safety: activity stop ends and saves a session, cancels connect/wizard/measurement, sends alarm OFF
-  before LED OFF and releases the link (bounded 3 s). An idle connection stays.
+  before LED OFF and releases any live link, idle ones included (bounded 3 s). No auto-reconnect
+  between stop and resume; the wearer reconnects by hand.
 
 ## Verification (reported by the engineering worker)
 - fmt and clippy clean; Core 236 passed (6 ignored), Native 96 passed (1 ignored).
 - Desktop release build has version resource, icon, GUI subsystem; installer builds (not installed).
 - Emulator API 34 with simulated data.
-- Independent QA ran tests on the first commit only; its second round was code reading.
+- Independent QA ran tests, release build, APK build and emulator checks on 1cc167d (no bugs found);
+  CI passed on 1cc167d. The four fixes that followed were not re-checked by QA.
 
 ## Not verified
 Real BLE (connect, OFF, disconnect), arm64 runtime, Android 8-11 and 13, desktop window,
@@ -31,4 +33,4 @@ Self-update, CSV export, firmware install, live share, voice, Tauri import, land
 
 ## Open decisions
 Final application id and release signing; Slint licence for mobile; foreground service;
-CSV export by 12-10; whether HOME should also drop an idle connection.
+CSV export by 12-10.

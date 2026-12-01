@@ -159,7 +159,12 @@ pub fn viewer_text(live: &Value, updated_at: Option<&str>) -> String {
 fn status_text(t: &TelemetryState) -> String {
     let s = t.status();
     if !s.enabled {
-        return "已關閉:沒有任何資料離開這台電腦。".into();
+        return if cfg!(target_os = "android") {
+            "已關閉:沒有任何資料離開這支手機。"
+        } else {
+            "已關閉:沒有任何資料離開這台電腦。"
+        }
+        .into();
     }
     let mut text = format!(
         "已開啟 · 待傳 {} · 已傳 {} · 捨棄 {}",

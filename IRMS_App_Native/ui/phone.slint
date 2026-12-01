@@ -36,7 +36,11 @@ export component MainWindow inherits Window {
     property <bool> back-hint: false;
     property <bool> running: Live.running;
     property <bool> unsaved: App.save-pending;
-    changed unsaved => { root.back-hint = false; }
+    changed unsaved => {
+        root.back-hint = false;
+        // A retry saved the session: the "save failed" notice no longer holds.
+        if !self.unsaved { root.stop-notice = ""; }
+    }
     changed running => {
         root.back-hint = false;
         if self.running { root.stop-notice = ""; }

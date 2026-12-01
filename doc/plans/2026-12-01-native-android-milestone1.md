@@ -74,6 +74,9 @@ Screenshots 01-29 were taken before the status-bar strip and the layout fixes be
   key on every version); a dark strip sits behind the 3-button navigation bar. Switch that mode on an
   emulator with `cmd overlay enable-exclusive --category`; plain `enable` leaves wrong insets.
 - Not run on Android 13 (only the API 34 image is installed).
+- Third round: stop releases any live link, idle ones included; a link lost between stop and resume
+  is not reconnected; the "save failed" notice clears after a successful retry; the telemetry status
+  names the phone.
 
 ## Not available on Android
 

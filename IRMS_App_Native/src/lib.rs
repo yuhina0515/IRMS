@@ -204,7 +204,31 @@ struct RealLink {
     reconnect_note: String,
 }
 
+/// Whether the app is, or was, off the screen (Android only; the desktop never leaves).
+#[derive(Default)]
+struct Away {
+    stopped: bool,
+    resumed: Option<Instant>,
+}
+
+impl Away {
+    #[cfg(any(target_os = "android", test))]
+    fn leave(&mut self) {
+        self.stopped = true;
+    }
+    #[cfg(any(target_os = "android", test))]
+    fn come_back(&mut self) {
+        self.stopped = false;
+        self.resumed = Some(Instant::now());
+    }
+    /// An event raised at `at` belongs to the time away, even if it is only handled afterwards.
+    fn covers(&self, at: Instant) -> bool {
+        self.stopped || self.resumed.is_some_and(|resumed| at <= resumed)
+    }
+}
+
 struct Sim {
+    away: Away,
     preferences: Option<preferences::PreferenceStore>,
     feedback_clock: Instant,
     feedback: SessionFeedback,
@@ -258,6 +282,7 @@ impl Sim {
             outputs: None,
             connection_generation: None,
             voice_enabled: true,
+            away: Away::default(),
             closing: false,
             disconnecting: false,
             t: 0.0,
@@ -1041,24 +1066,26 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 let app = ui.global::<App>();
                 let mut s = sim.borrow_mut();
                 persist_preferences(&ui, &mut s, true);
+                s.away.leave();
                 let stopped = interrupt_for_stop(&ui, &mut s, &sessions);
-                if stopped.session.is_none() && !stopped.work {
+                if stopped == Interrupted::default() {
                     return;
                 }
                 // Written first: the process can end while the device is still answering.
                 let unconfirmed = s.connection_generation.map(|_| false);
-                platform::keep_stop_notice(&stop_notice(stopped.session, unconfirmed));
+                platform::keep_stop_notice(&stop_notice(&stopped, unconfirmed));
                 let released = release_device(host.as_ref(), &s);
                 released_by_stop.set(host.is_some());
                 // Show the link as gone now; the device's own events follow.
                 connect_timer.stop();
                 app.set_conn(0);
-                let text = stop_notice(stopped.session, released);
+                let text = stop_notice(&stopped, released);
                 platform::keep_stop_notice(&text);
                 ui.set_stop_notice(text.into());
             }
             // The process survived, so the notice is already on screen.
             platform::Lifecycle::Resumed => {
+                sim.borrow_mut().away.come_back();
                 released_by_stop.set(false);
                 platform::take_stop_notice();
             }
@@ -1155,6 +1182,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                                 payload["reason"].as_str(),
                                 s.disconnecting,
                                 s.closing,
+                                s.away.covers(receipt.monotonic),
                             )
                         {
                             if let Some(h) = &reconnect_host {
@@ -2102,9 +2130,15 @@ fn connect_failure_text(payload: &str) -> String {
     }
 }
 
-/// An unexpected link loss (not the wearer's disconnect, not the window closing) starts an auto-reconnect.
-fn should_auto_reconnect(reason: Option<&str>, disconnecting: bool, closing: bool) -> bool {
-    reason == Some("notification_stream_ended") && !disconnecting && !closing
+/// An unexpected link loss (not the wearer's disconnect, not the window closing) starts an
+/// auto-reconnect, unless it happened while the app was off the screen.
+fn should_auto_reconnect(
+    reason: Option<&str>,
+    disconnecting: bool,
+    closing: bool,
+    away: bool,
+) -> bool {
+    reason == Some("notification_stream_ended") && !disconnecting && !closing && !away
 }
 
 fn start_auto_reconnect(host: &NativeHost) {
@@ -2327,11 +2361,14 @@ struct Interrupted {
     session: Option<bool>,
     /// A connection attempt, calibration, wearing check or range measurement was under way.
     work: bool,
+    /// The device was connected.
+    linked: bool,
 }
 
 /// The app left the screen. Android may freeze or end the process from here on, so a running session
 /// ends and is saved as it stands, and unfinished work that needs the device is cancelled: nothing
-/// may go on, or start a session, while the wearer is away. An idle connection is left alone.
+/// may go on, or start a session, while the wearer is away. The caller releases any link, idle ones
+/// too: the LED follows the target zone and would stay as it was while the process is frozen.
 #[cfg(any(target_os = "android", test))]
 fn interrupt_for_stop(
     ui: &MainWindow,
@@ -2339,6 +2376,7 @@ fn interrupt_for_stop(
     sessions: &VecModel<SessionRow>,
 ) -> Interrupted {
     let app = ui.global::<App>();
+    let linked = app.get_conn() == 2 || s.connection_generation.is_some();
     let measuring = app.get_range_step() == range_ui::STEP_LIMIT;
     let work = app.get_conn() == 1 || app.get_wizard_open() || s.wearing.is_some() || measuring;
     if app.get_wizard_open() {
@@ -2362,20 +2400,24 @@ fn interrupt_for_stop(
     Interrupted {
         session: was_running.then_some(saved),
         work,
+        linked,
     }
 }
 
 /// What the wearer reads on coming back; `released` as returned by `release_device`.
 #[cfg(any(target_os = "android", test))]
-fn stop_notice(session: Option<bool>, released: Option<bool>) -> String {
-    let ended = match session {
+fn stop_notice(stopped: &Interrupted, released: Option<bool>) -> String {
+    let ended = match stopped.session {
         Some(true) => "App 離開畫面,療程已在當下結束並儲存(背景不會繼續記錄)。",
         Some(false) => "App 離開畫面,療程已停止,但儲存失敗,請按「重試儲存」。",
-        None => "App 離開畫面,進行中的連線、校準或量測已取消。",
+        None if stopped.work => "App 離開畫面,進行中的連線、校準或量測已取消。",
+        None => "App 離開畫面。",
     };
     let device = match released {
         Some(true) => "裝置燈號與警報已關閉,並已中斷連線。",
         Some(false) => "無法確認裝置燈號與警報已關閉,請查看裝置。",
+        // No device to confirm anything (simulator): still say that an idle link is gone.
+        None if stopped.session.is_none() && !stopped.work => "已中斷連線。",
         None => "",
     };
     format!("{ended}{device}")
@@ -2902,15 +2944,31 @@ mod tests {
         let rows = s.store.sessions().unwrap();
         assert_eq!(rows.len(), before + 1);
         assert!(rows.iter().all(|row| row.end_time.is_some()));
-        // An idle connection is not work in progress.
+        // An idle connection is reported so that it gets released; without a link nothing is.
+        let idle = interrupt_for_stop(&ui, &mut s, &sessions);
+        assert_eq!(
+            idle,
+            Interrupted {
+                linked: true,
+                ..Interrupted::default()
+            }
+        );
+        assert!(stop_notice(&idle, Some(true)).contains("中斷連線"));
+        assert!(stop_notice(&idle, None).contains("中斷連線"));
+        app.set_conn(0);
         assert_eq!(
             interrupt_for_stop(&ui, &mut s, &sessions),
             Interrupted::default()
         );
+        s.connection_generation = Some(1);
+        assert!(interrupt_for_stop(&ui, &mut s, &sessions).linked);
+        s.connection_generation = None;
+        app.set_conn(2);
         // A wearing check, a wizard and a connection attempt are cancelled.
         let cancelled = Interrupted {
             session: None,
             work: true,
+            linked: true,
         };
         s.wearing = Some(WearingCheck::new(s.profile.clone().unwrap()));
         app.set_wearing_open(true);
@@ -2920,10 +2978,16 @@ mod tests {
         assert_eq!(interrupt_for_stop(&ui, &mut s, &sessions), cancelled);
         assert!(!app.get_wizard_open());
         app.set_conn(1);
-        assert_eq!(interrupt_for_stop(&ui, &mut s, &sessions), cancelled);
+        assert_eq!(
+            interrupt_for_stop(&ui, &mut s, &sessions),
+            Interrupted {
+                session: None,
+                work: true,
+                linked: false,
+            }
+        );
         app.set_conn(2);
-        assert!(stop_notice(Some(true), Some(false)).contains("無法確認"));
-        assert!(stop_notice(None, None).contains("已取消"));
+        assert!(stop_notice(&stopped, Some(false)).contains("無法確認"));
         action_ui::exercise_crud_and_confirmation_flow(&ui);
         range_ui::exercise_flow(&ui);
         share_ui::exercise_viewer_refresh(&ui);
@@ -3020,21 +3084,39 @@ mod tests {
         assert!(should_auto_reconnect(
             Some("notification_stream_ended"),
             false,
+            false,
             false
         ));
         assert!(
-            !should_auto_reconnect(Some("manual"), false, false),
+            !should_auto_reconnect(Some("manual"), false, false, false),
             "the wearer disconnected"
         );
         assert!(
-            !should_auto_reconnect(Some("notification_stream_ended"), true, false),
+            !should_auto_reconnect(Some("notification_stream_ended"), true, false, false),
             "disconnect in progress"
         );
         assert!(
-            !should_auto_reconnect(Some("notification_stream_ended"), false, true),
+            !should_auto_reconnect(Some("notification_stream_ended"), false, true, false),
             "window closing"
         );
-        assert!(!should_auto_reconnect(None, false, false));
+        assert!(!should_auto_reconnect(None, false, false, false));
+        // Between stop and resume a lost link stays lost, also when the event is handled later.
+        let mut away = Away::default();
+        let before = Instant::now();
+        assert!(!away.covers(before));
+        away.leave();
+        assert!(away.covers(Instant::now()));
+        let during = Instant::now();
+        away.come_back();
+        assert!(away.covers(during));
+        std::thread::sleep(Duration::from_millis(2));
+        assert!(!away.covers(Instant::now()));
+        assert!(!should_auto_reconnect(
+            Some("notification_stream_ended"),
+            false,
+            false,
+            away.covers(during)
+        ));
     }
 
     /// Needs a machine where Bluetooth cannot connect (radio off, no adapter, or no IRMS device nearby): every
