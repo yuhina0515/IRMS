@@ -77,6 +77,10 @@ impl Op {
 
 /// Sentences the app (or its core) writes itself that are not failures to explain: shown unchanged.
 const APP_NOTICES: &[&str] = &[
+    crate::platform::BLUETOOTH_PERMISSION_NOTICE,
+    crate::platform::BLUETOOTH_OFF_NOTICE,
+    crate::platform::LOCATION_PERMISSION_NOTICE,
+    crate::platform::LOCATION_OFF_NOTICE,
     "分享碼應為 8 個英數字(例如 AB12-CD34)。",
     "主機已將你移出此分享。",
     "分享已結束。",
@@ -510,18 +514,54 @@ fn classify(op: Op, text: &str) -> Option<String> {
         .map(|r| line(r.cause, r.hint, r.code))
 }
 
+/// The texts above are worded for the Windows program; these replacements, applied in order, name
+/// the phone and its settings instead.
+const PHONE_WORDS: &[(&str, &str)] = &[
+    (
+        "請到 Windows 隱私權設定確認允許應用程式使用藍牙",
+        "請到系統設定的應用程式權限允許藍牙相關權限",
+    ),
+    (
+        "請關閉其他開著的 IRMS 視窗後再試",
+        "請完全關閉 App 後重新開啟",
+    ),
+    (
+        "請關閉開著該檔案的程式(例如 Excel)後再試",
+        "請關閉使用該檔案的 App 後再試",
+    ),
+    ("電腦有藍牙且已開啟", "手機藍牙已開啟"),
+    ("Windows 藍牙清單", "手機藍牙清單"),
+    ("Windows 藍牙設定", "手機藍牙設定"),
+    ("Windows 設定", "手機設定"),
+    ("Windows 隱私權與權限設定", "手機權限設定"),
+    ("這台電腦", "這支手機"),
+    ("電腦", "手機"),
+    ("Windows ", "系統"),
+];
+
+fn for_phone(text: String) -> String {
+    PHONE_WORDS
+        .iter()
+        .fold(text, |text, (from, to)| text.replace(from, to))
+}
+
 /// What to show for `raw`, an error met while doing `op`. Nothing of `raw` is copied into the result
 /// except a Windows HRESULT.
 pub fn describe(op: Op, raw: &str) -> String {
     if APP_NOTICES.contains(&raw) {
         return raw.to_string();
     }
-    classify(op, primary(raw))
+    let text = classify(op, primary(raw))
         .or_else(|| classify(op, raw))
         .unwrap_or_else(|| {
             let (code, cause, hint) = op.fallback();
             line(cause, hint, code)
-        })
+        });
+    if cfg!(target_os = "android") {
+        for_phone(text)
+    } else {
+        text
+    }
 }
 
 /// The log and its one rotated copy each stay under this size.
@@ -989,6 +1029,46 @@ mod tests {
     fn every_rule_fits_the_banner() {
         for r in RULES {
             clean(&line(r.cause, r.hint, r.code));
+        }
+    }
+
+    #[test]
+    fn phone_wording_never_mentions_a_computer_or_windows() {
+        let ops = [
+            Op::Connect,
+            Op::Device,
+            Op::Sensor,
+            Op::FirmwareCheck,
+            Op::Ota,
+            Op::Update,
+            Op::Modules,
+            Op::Storage,
+            Op::Preferences,
+            Op::Export,
+            Op::Share,
+            Op::Telemetry,
+        ];
+        let mut texts: Vec<String> = RULES
+            .iter()
+            .map(|r| line(r.cause, r.hint, r.code))
+            .collect();
+        for op in ops {
+            let (code, cause, hint) = op.fallback();
+            texts.push(line(cause, hint, code));
+            for value in [0x8007_10DF, 0x8007_0005, 0x8000_4005] {
+                let (cause, hint) = hresult_text(op, value);
+                texts.push(line(cause, hint, "x"));
+            }
+        }
+        for text in texts {
+            let phone = for_phone(text);
+            for word in ["電腦", "Windows ", "視窗", "Excel"] {
+                // The update rule names the installer platform and cannot occur on the phone.
+                assert!(
+                    !phone.contains(word) || phone.contains("E-UPD01"),
+                    "{word} in {phone}"
+                );
+            }
         }
     }
 

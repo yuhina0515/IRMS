@@ -132,7 +132,7 @@ fn client(timeout: Duration) -> Result<reqwest::Client, String> {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    reqwest::Client::builder()
+    crate::telemetry::client_builder()
         .timeout(timeout)
         .build()
         .map_err(|e| format!("HTTP client init failed: {e}"))

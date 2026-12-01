@@ -33,6 +33,33 @@ from the installed Visual Studio redistributable directory (`-VcRuntime` can
 specify its path). The installer and uninstaller close a running IRMS by themselves.
 Uninstall retains session data. It does not install WebView2. A manual install leaves an installed Tauri app alone; the Tauri updater path (`/UPDATE`) replaces it, and native self-updates (`/SELFUPDATE`) never touch it.
 
+## Android development build
+
+Phone portrait build of the same program (`ui/phone*.slint`, `src/platform.rs`, `android/`).
+Development id `com.irms.app.native.dev`, debug signing only, not validated on a physical phone.
+Needs the Rust targets `aarch64-linux-android` and `x86_64-linux-android`, the Android SDK with
+NDK 27, and JDK 17+. `ANDROID_HOME`, `NDK_HOME` and `JAVA_HOME` override the script defaults.
+The build script downloads the Skia renderer's prebuilt library and checks it against the SHA-256
+recorded in `android/build-apk.ps1`.
+
+```powershell
+./android/build-apk.ps1
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Debuggable builds accept the developer switches, for example
+`adb shell "am start -n com.irms.app.native.dev/com.irms.app.nativeapp.MainActivity --es irms_args '--simulate --view 2'"`.
+
+"匯出 CSV" in a stored session opens the system document picker (no storage permission). The picker
+takes the app off the screen, so an idle device link is released; export is refused while a session,
+connection or measurement is under way.
+
+Not available on Android yet: program self-update, firmware installation (the check works), live
+share, voice cues, and the one-time import of Tauri records.
+
+A running session ends and is saved when the app leaves the screen (there is no background
+recording), and back on the first screen does not leave while a session runs.
+
 ## Windows signing
 
 This release is unsigned. Windows Smart App Control may block both the installer

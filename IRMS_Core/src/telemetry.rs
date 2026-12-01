@@ -198,13 +198,26 @@ fn data_within_limit(data: &Value) -> bool {
     serde_json::to_vec(data).is_ok_and(|b| b.len() <= MAX_EVENT_DATA_BYTES)
 }
 
+/// Android: trust the bundled Mozilla roots (reqwest's platform verifier panics without a Java-side
+/// init); elsewhere the platform verifier is kept.
+pub(crate) fn client_builder() -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    #[cfg(target_os = "android")]
+    let builder = builder.tls_certs_only(
+        webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .filter_map(|c| reqwest::Certificate::from_der(c.as_ref()).ok()),
+    );
+    builder
+}
+
 pub(crate) fn build_client() -> Option<reqwest::Client> {
     // reqwest is built with rustls-no-provider (shared with tauri-plugin-updater); install the
     // ring provider the same way the updater does if nothing has installed one yet.
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    reqwest::Client::builder()
+    client_builder()
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|e| eprintln!("[telemetry] HTTP client init failed: {e}"))

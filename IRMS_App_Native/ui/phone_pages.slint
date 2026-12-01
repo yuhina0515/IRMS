@@ -1,0 +1,406 @@
+// Phone versions of prescriptions, history, tools and settings. Not offered on the phone yet:
+// live share, voice cues, program self-update, firmware install.
+import { Theme, Btn, Card, Chip, Field, Notice, LogoMark, App } from "theme.slint";
+import { Live } from "live.slint";
+import { AboutSlint, Palette } from "std-widgets.slint";
+
+component Title inherits Text {
+    font-size: 20px;
+    font-weight: 700;
+    color: Theme.ink;
+    overflow: elide;
+}
+
+component Body inherits Text {
+    font-size: 13px;
+    color: Theme.dim;
+    wrap: word-wrap;
+}
+
+component Row inherits Rectangle {
+    callback clicked;
+    background: ta.pressed ? Theme.raised : Theme.surface;
+    border-radius: min(Theme.radius, 12px);
+    ta := TouchArea { clicked => { root.clicked(); } }
+    @children
+}
+
+component Pager inherits HorizontalLayout {
+    in property <int> page;
+    in property <int> pages;
+    in property <string> total;
+    callback go(int);
+    spacing: 8px;
+    Text { text: root.total + " · " + (root.page + 1) + " / " + root.pages + " 頁"; font-size: 12px; color: Theme.dim; vertical-alignment: center; horizontal-stretch: 1; }
+    Btn { text: "上一頁"; enabled: root.page > 0; clicked => { root.go(-1); } }
+    Btn { text: "下一頁"; enabled: root.page < root.pages - 1; clicked => { root.go(1); } }
+}
+
+export component PhoneActions inherits VerticalLayout {
+    in-out property <bool> open;
+    property <bool> editable: !App.session-locked && !App.closing && !App.disconnecting;
+    property <bool> detail: root.open && App.has-picked-action;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Title { text: "動作處方"; horizontal-stretch: 1; vertical-alignment: center; }
+        if !root.detail: Btn { text: "+ 新增"; enabled: root.editable; clicked => { App.new-action(); } }
+        if root.detail: Btn { text: "返回清單"; clicked => { root.open = false; } }
+    }
+    if App.session-locked: Notice { text: "療程進行中已鎖定編輯"; kind: 3; }
+    if !root.detail: Field { placeholder: "搜尋名稱或說明…"; text <=> App.search; edited(t) => { App.search-edited(t); } }
+    if !root.detail: list := Rectangle {
+        vertical-stretch: 1; min-height: 0px; clip: true;
+        property <length> row-h: min(72px, self.height / 5);
+        if App.action-matches == 0: Body { text: "找不到符合的動作處方"; horizontal-alignment: center; vertical-alignment: center; }
+        for a[i] in App.actions: Row {
+            property <bool> on-page: a.shown && floor(a.position / 5) == App.action-page;
+            x: 0; y: mod(a.position, 5) * list.row-h;
+            width: list.width; height: list.row-h - 6px;
+            visible: self.on-page;
+            clicked => { App.pick-action(a.id); root.open = true; }
+            VerticalLayout {
+                padding-left: 14px; padding-right: 14px; alignment: center;
+                Text { text: (App.active-action-id == a.id ? "✔ " : "") + a.name; font-size: 15px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                Text { text: a.kind + " · 目標 " + a.target + " · 保持 " + a.hold; font-size: 12px; color: Theme.dim; overflow: elide; }
+            }
+        }
+    }
+    if !root.detail: Pager {
+        page: App.action-page;
+        pages: max(1, ceil(App.action-matches / 5));
+        total: "共 " + App.action-matches + " 個";
+        go(step) => { App.action-page += step; }
+    }
+    if !root.detail: Btn { text: "還原預設"; quiet: true; destructive: true; enabled: root.editable; clicked => { App.request-restore-actions(); } }
+
+    if root.detail: Card {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 14px; spacing: 10px;
+            Title { text: App.picked-action.name; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Chip { text: App.picked-action.kind; }
+                if App.active-action-id == App.picked-action-id: Chip { text: "✔ 使用中"; tone: Theme.good; }
+            }
+            Text { text: "目標 " + App.picked-action.target + " · 保持 " + App.picked-action.hold; font-size: 16px; color: Theme.ink; wrap: word-wrap; }
+            Rectangle {
+                vertical-stretch: 1; min-height: 0px; clip: true;
+                Body { x: 0; y: 0; width: parent.width; height: parent.height; text: App.picked-action.note; vertical-alignment: top; }
+            }
+            Btn { text: App.active-action-id == App.picked-action-id ? "目前使用中" : "用於即時監測"; primary: true; min-height: 48px; enabled: root.editable && App.active-action-id != App.picked-action-id; clicked => { App.select-action(App.picked-action-id); } }
+            HorizontalLayout {
+                spacing: 8px;
+                Btn { text: "刪除動作"; quiet: true; destructive: true; enabled: root.editable; clicked => { App.request-delete-action(App.picked-action-id); } }
+                Rectangle { horizontal-stretch: 1; }
+                Btn { text: "編輯"; enabled: root.editable; clicked => { App.edit-action(App.picked-action-id); } }
+            }
+        }
+    }
+}
+
+component Entry inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> text <=> field.text;
+    spacing: 2px;
+    vertical-stretch: 0;
+    Text { text: root.label; color: Theme.ink; font-size: 13px; }
+    field := Field { }
+}
+
+export component PhoneEditor inherits Rectangle {
+    in property <bool> keyboard-up;
+    background: Theme.canvas;
+    TouchArea { }
+    VerticalLayout {
+        padding: 12px; spacing: 6px;
+        Title { text: App.editor-editing ? "編輯動作處方" : "新增動作處方"; }
+        Entry { label: "動作名稱"; text <=> App.editor-name; }
+        Entry { label: "說明(選填)"; text <=> App.editor-description; }
+        HorizontalLayout {
+            spacing: 4px;
+            Btn { text: "關節角度"; horizontal-stretch: 1; active: App.editor-trigger == 0; clicked => { App.editor-trigger = 0; } }
+            Btn { text: "肢段抬高"; horizontal-stretch: 1; active: App.editor-trigger == 1; clicked => { App.editor-trigger = 1; } }
+            Btn { text: "肢段後伸"; horizontal-stretch: 1; active: App.editor-trigger == 2; clicked => { App.editor-trigger = 2; } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Entry { label: "目標 10–170°"; preferred-width: 0px; horizontal-stretch: 1; text <=> App.editor-target; }
+            Entry { label: "容錯 1–30°"; preferred-width: 0px; horizontal-stretch: 1; text <=> App.editor-tolerance; }
+            Entry { label: "保持 0.5–20 秒"; preferred-width: 0px; horizontal-stretch: 1; text <=> App.editor-hold; }
+        }
+        if !root.keyboard-up: Body { text: "超出有效範圍的數值會調整至界限內。"; }
+        if App.editor-error != "": Notice { text: App.editor-error; kind: 2; }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 12px;
+            Btn { text: "取消"; min-height: 44px; clicked => { App.cancel-editor(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Btn { text: "儲存動作"; primary: true; min-height: 44px; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.save-action(); } }
+        }
+    }
+}
+
+// Do not combine wrap with elide on these screens: the Android renderer then draws only the last
+// line. Clipping parents handle overflow instead.
+// Full screen, so the whole message is readable before anything is deleted (the desktop dialog
+// elides it at phone width).
+export component PhoneConfirmation inherits Rectangle {
+    background: Theme.canvas;
+    TouchArea { }
+    VerticalLayout {
+        padding: 16px; spacing: 12px;
+        Title { text: App.confirmation-title; wrap: word-wrap; }
+        Rectangle {
+            vertical-stretch: 1; min-height: 0px; clip: true;
+            Text { x: 0; y: 0; width: parent.width; height: parent.height; text: App.confirmation-message; font-size: 15px; color: Theme.ink; wrap: word-wrap; vertical-alignment: top; }
+        }
+        if App.confirmation-error != "": Notice { text: App.confirmation-error; kind: 2; }
+        HorizontalLayout {
+            spacing: 12px;
+            Btn { text: "取消"; min-height: 48px; clicked => { App.cancel-confirmation(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Btn { text: "確認"; primary: true; destructive: true; min-height: 48px; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.confirm-mutation(); } }
+        }
+    }
+}
+
+export component PhoneHistory inherits VerticalLayout {
+    property <bool> picked: App.review >= 0 && App.review < App.sessions.length;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Title { text: root.picked ? "療程回顧" : "療程紀錄"; horizontal-stretch: 1; vertical-alignment: center; }
+        if root.picked: Btn { text: "返回清單"; clicked => { App.review = -1; App.export-notice = ""; } }
+    }
+    if !root.picked: list := Rectangle {
+        vertical-stretch: 1; min-height: 0px; clip: true;
+        property <length> row-h: min(76px, self.height / App.history-page-size);
+        if App.sessions.length == 0: Body { text: "還沒有療程紀錄。完成一場療程後會出現在這裡。"; horizontal-alignment: center; vertical-alignment: center; }
+        for s[i] in App.sessions: Row {
+            property <bool> on-page: floor(i / App.history-page-size) == App.history-page;
+            x: 0; y: mod(i, App.history-page-size) * list.row-h;
+            width: list.width; height: list.row-h - 6px;
+            visible: self.on-page;
+            clicked => { App.review = i; App.request-review(i); }
+            VerticalLayout {
+                padding-left: 14px; padding-right: 14px; alignment: center;
+                Text { text: s.action; font-size: 15px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                Text { text: s.started + " · " + s.reps + " 次 · " + s.duration + (s.demo ? " · 模擬資料" : ""); font-size: 12px; color: s.demo ? Theme.warn : Theme.dim; overflow: elide; }
+            }
+        }
+    }
+    if !root.picked: Pager {
+        page: App.history-page;
+        pages: max(1, ceil(App.sessions.length / App.history-page-size));
+        total: "共 " + App.sessions.length + " 場";
+        go(step) => { App.history-page += step; }
+    }
+    if root.picked: Card {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 14px; spacing: 8px;
+            Title { text: App.sessions[App.review].action; wrap: word-wrap; }
+            Body { text: App.sessions[App.review].started; }
+            HorizontalLayout { alignment: start; Chip { text: App.sessions[App.review].demo ? "模擬資料" : "裝置資料"; tone: App.sessions[App.review].demo ? Theme.warn : Theme.good; } }
+            Text { text: "完成 " + App.sessions[App.review].reps + " 次 · 時長 " + App.sessions[App.review].duration; font-size: 18px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+            Rectangle {
+                vertical-stretch: 1; min-height: 0px; clip: true;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: App.review-summary; font-size: 13px; color: Theme.ink; wrap: word-wrap; vertical-alignment: top; }
+            }
+            if App.export-notice != "": Body { text: App.export-notice; }
+            HorizontalLayout {
+                spacing: 8px;
+                Btn { text: "刪除紀錄"; quiet: true; destructive: true; min-height: 44px; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-session(App.sessions[App.review].id); } }
+                Rectangle { horizontal-stretch: 1; }
+                Btn { text: "匯出 CSV"; primary: true; min-height: 44px; clicked => { App.export-session(App.review); } }
+            }
+        }
+    }
+}
+
+component RangeTool inherits VerticalLayout {
+    in property <bool> keyboard-up;
+    property <bool> measurable: App.conn == 2 && App.valid-angle;
+    spacing: 8px;
+    if !root.keyboard-up: HorizontalLayout {
+        spacing: 10px;
+        Text { text: root.measurable ? App.angle-text : "—"; font-size: 36px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+        Body { text: root.measurable ? "目前膝關節角度" : "尚無即時膝角(請先連線裝置)"; horizontal-stretch: 1; vertical-alignment: center; }
+        if App.range-peak >= 0 && App.range-step < 2: VerticalLayout { alignment: center; Chip { text: "本次最大 " + App.range-peak + "°"; tone: Theme.ink; } }
+    }
+    if App.session-locked: Notice { text: "療程進行中無法量測或變更角度範圍。"; kind: 3; }
+    if !App.session-locked && App.range-step == 0: Text { text: "步驟 1:慢慢彎曲膝蓋,開始感到疼痛或拉筋時停住,按「記錄舒適角度」。"; font-size: 14px; color: Theme.ink; wrap: word-wrap; }
+    if !App.session-locked && App.range-step == 1: Text { text: "已記錄舒適角度 " + App.range-edit-comfort + "°。步驟 2(選填):在安全前提下繼續彎到很痛但還能到達的角度。"; font-size: 14px; color: Theme.ink; wrap: word-wrap; }
+    if !App.session-locked && App.range-step == 2: HorizontalLayout {
+        spacing: 8px;
+        Entry { label: "舒適角度 (°)"; preferred-width: 0px; horizontal-stretch: 1; text <=> App.range-edit-comfort; }
+        Entry { label: "極限 (°,選填)"; preferred-width: 0px; horizontal-stretch: 1; text <=> App.range-edit-limit; }
+    }
+    if !App.session-locked && App.range-step == 2: Entry { label: "備註"; text <=> App.range-edit-note; }
+    if App.range-error != "": Notice { text: App.range-error; kind: 2; }
+    if App.range-notice != "": Notice { text: App.range-notice; kind: 1; }
+    if !App.session-locked: HorizontalLayout {
+        spacing: 8px;
+        if App.range-step > 0: Btn { text: "重來"; quiet: true; destructive: true; min-height: 44px; clicked => { App.range-restart(); } }
+        Rectangle { horizontal-stretch: 1; }
+        if App.range-step == 0: Btn { text: "記錄舒適角度"; primary: true; min-height: 44px; enabled: root.measurable; clicked => { App.range-notice = ""; App.range-record-comfort(); } }
+        if App.range-step == 1: Btn { text: "略過"; min-height: 44px; clicked => { App.range-skip-limit(); } }
+        if App.range-step == 1: Btn { text: "記錄極限範圍"; primary: true; min-height: 44px; enabled: root.measurable; clicked => { App.range-record-limit(); } }
+        if App.range-step == 2: Btn { text: "儲存紀錄"; primary: true; min-height: 44px; clicked => { App.range-save(); } }
+    }
+    records := Rectangle {
+        vertical-stretch: 1; min-height: 0px; clip: true;
+        property <length> row-h: 50px;
+        property <int> fits: max(0, floor((self.height - 22px) / self.row-h));
+        Text { x: 0; y: 0; height: 22px; text: App.range-total == 0 ? "還沒有量測紀錄" : "量測紀錄 · 共 " + App.range-total + " 筆"; font-size: 13px; font-weight: 700; color: Theme.ink; }
+        for r[i] in App.range-rows: HorizontalLayout {
+            x: 0; y: 22px + i * records.row-h; width: records.width; height: records.row-h;
+            visible: i < records.fits;
+            spacing: 6px;
+            Text { horizontal-stretch: 1; text: (r.current ? "✔ " : "") + r.text; font-size: 12px; color: r.current ? Theme.ink : Theme.dim; wrap: word-wrap; vertical-alignment: center; }
+            VerticalLayout { alignment: center; Btn { text: "刪除"; quiet: true; destructive: true; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-range(r.id); } } }
+        }
+    }
+}
+
+export component PhoneTools inherits VerticalLayout {
+    in property <bool> keyboard-up;
+    spacing: 8px;
+    Title { text: "工具"; }
+    HorizontalLayout {
+        spacing: 6px;
+        Btn { text: "角度範圍測量"; horizontal-stretch: 1; active: App.tools-tab != 2; clicked => { App.tools-tab = 0; } }
+        Btn { text: "活動度量測"; horizontal-stretch: 1; active: App.tools-tab == 2; clicked => { App.tools-tab = 2; } }
+    }
+    if App.tools-tab != 2: RangeTool { vertical-stretch: 1; keyboard-up: root.keyboard-up; }
+    if App.tools-tab == 2: VerticalLayout {
+        vertical-stretch: 1; spacing: 8px; alignment: start;
+        if App.conn != 2: Notice { text: "校準需要即時感測器數值,請先連線裝置。"; kind: 3; }
+        Body { text: App.mobility-latest; }
+        Btn { text: "量測活動度"; primary: true; min-height: 48px; enabled: !App.session-locked && App.conn == 2; clicked => { App.wizard-open = true; App.wizard-set-preset(1); } }
+        for line[i] in App.mobility-history: Text { visible: i < 5; height: i < 5 ? 22px : 0px; text: line; font-size: 13px; color: Theme.ink; overflow: elide; }
+    }
+}
+
+export component PhoneSettings inherits VerticalLayout {
+    in-out property <bool> open;
+    callback about;
+    property <[string]> tabs: ["裝置與連線", "校準", "顯示與偏好", "軟體與韌體", "模組", "資料與隱私"];
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Title { text: root.open ? root.tabs[App.settings-tab] : "系統設定"; horizontal-stretch: 1; vertical-alignment: center; }
+        if root.open: Btn { text: "返回"; clicked => { root.open = false; } }
+    }
+    if !root.open: VerticalLayout {
+        spacing: 6px; alignment: start;
+        for t[i] in root.tabs: Row {
+            height: 52px;
+            clicked => { App.settings-tab = i; root.open = true; }
+            Text { x: 16px; text: t; font-size: 16px; color: Theme.ink; vertical-alignment: center; }
+            Text { x: parent.width - 28px; text: "›"; font-size: 20px; color: Theme.dim; vertical-alignment: center; }
+        }
+    }
+    if root.open && App.settings-tab == 0: VerticalLayout {
+        spacing: 10px; alignment: start;
+        Text { text: App.conn == 2 ? App.device-name + " · 已連線" : App.conn == 1 ? "連線中…" : "未連線"; font-size: 15px; color: Theme.ink; wrap: word-wrap; }
+        Btn { text: App.conn == 2 ? "中斷連線" : App.conn == 1 ? "取消連線" : "連線裝置"; min-height: 48px; enabled: !App.closing && !App.disconnecting; clicked => { App.request-connect(); } }
+        Notice { text: "連線只代表收得到資料;角度是否可信取決於校準。請開啟藍牙並允許權限(Android 12 以上為「附近的裝置」;11 以下為「位置」,且要開啟定位服務)。"; }
+        Body { text: "判定目前只支援膝關節 (Knee Flexion)。"; }
+        Body { text: Live.stats; }
+    }
+    if root.open && App.settings-tab == 1: VerticalLayout {
+        spacing: 10px; alignment: start;
+        if App.conn != 2: Notice { text: "校準需要即時感測器數值,請先連線裝置。"; kind: 3; }
+        Text { text: App.calibrated ? "已校準,可以開始療程" : "尚未校準——未校準時無法開始療程"; font-size: 15px; color: Theme.ink; wrap: word-wrap; }
+        Btn { text: App.calibrated ? "重新校準" : "開始校準"; primary: !App.calibrated; min-height: 48px; enabled: !App.session-locked && App.conn == 2; clicked => { App.wizard-open = true; } }
+        Body { text: "感測器不需要貼得很正:精靈會從「抬大腿」與「勾小腿」兩個動作算出各自的屈曲軸。"; }
+        Body { text: "活動度量測在「工具」分頁。"; }
+    }
+    if root.open && App.settings-tab == 2: VerticalLayout {
+        spacing: 10px; alignment: start;
+        Body { text: "日夜(跟隨系統時依手機的深淺色設定)"; }
+        HorizontalLayout {
+            spacing: 6px;
+            Btn { text: "跟隨系統"; horizontal-stretch: 1; active: Theme.follow-system; clicked => { Theme.follow-system = true; } }
+            Btn { text: "日間"; horizontal-stretch: 1; active: !Theme.follow-system && !Theme.manual-night; clicked => { Theme.manual-night = false; Theme.follow-system = false; } }
+            Btn { text: "夜間"; horizontal-stretch: 1; active: !Theme.follow-system && Theme.manual-night; clicked => { Theme.manual-night = true; Theme.follow-system = false; } }
+        }
+        Body { text: "姿態視圖(預設 2D 側面)"; }
+        HorizontalLayout {
+            spacing: 6px;
+            Btn { text: "2D 側面"; horizontal-stretch: 1; active: App.pose-view == 0; clicked => { App.pose-view = 0; } }
+            Btn { text: "3D 姿態"; horizontal-stretch: 1; active: App.pose-view == 1; clicked => { App.pose-view = 1; } }
+        }
+        Body { text: "Android 版尚未支援語音提示。"; }
+        if App.preferences-status != "": Body { text: App.preferences-status; }
+        if App.preferences-can-retry: Btn { text: "重試儲存偏好"; clicked => { App.retry-preferences(); } }
+        Btn { text: "重設偏好"; quiet: true; destructive: true; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-reset-preferences(); } }
+    }
+    if root.open && App.settings-tab == 3: VerticalLayout {
+        spacing: 10px; alignment: start;
+        Text { text: "IRMS v" + App.release-version + " · Android 開發版"; font-size: 15px; color: Theme.ink; wrap: word-wrap; }
+        Body { text: "Android 版不會自動更新,新版需手動安裝。"; }
+        Body { text: App.firmware-status != "" ? App.firmware-status : "檢查最新韌體(只讀取已簽章的發布清單)。韌體更新目前請用 Windows 版執行。"; }
+        Btn { text: "檢查韌體"; min-height: 44px; clicked => { App.firmware-check(); } }
+        Btn { text: "關於與授權"; min-height: 44px; clicked => { root.about(); } }
+    }
+    if root.open && App.settings-tab == 4: VerticalLayout {
+        spacing: 8px; alignment: start;
+        Body { text: App.module-status != "" ? App.module-status : "內容套件經簽章與雜湊驗證後才會啟用。"; }
+        Btn { text: App.module-busy ? "處理中…" : "檢查更新"; enabled: !App.module-busy; clicked => { App.module-check(); } }
+        Btn { text: App.auto-modules ? "自動更新模組:開" : "自動更新模組:關"; active: App.auto-modules; clicked => { App.auto-modules = !App.auto-modules; } }
+        for row in App.module-rows: Card {
+            VerticalLayout {
+                padding: 10px; spacing: 4px;
+                Text { text: row.name + " · " + row.status; font-size: 15px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                Body { text: row.note; }
+                HorizontalLayout {
+                    spacing: 6px; alignment: start;
+                    if row.can-update: Btn { text: "更新"; primary: true; enabled: !App.module-busy; clicked => { App.module-update(row.id); } }
+                    if row.can-toggle: Btn { text: row.disabled ? "啟用" : "停用"; enabled: !App.module-busy; clicked => { App.module-toggle(row.id); } }
+                    if row.can-rollback: Btn { text: "退回上一版"; enabled: !App.module-busy; clicked => { App.module-rollback(row.id); } }
+                }
+            }
+        }
+        for tip[i] in App.tips: VerticalLayout {
+            if i < 3: Text { text: "· " + tip; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+        }
+        Btn { text: "全部還原為內建"; quiet: true; destructive: true; enabled: !App.module-busy; clicked => { App.module-reset(); } }
+    }
+    if root.open && App.settings-tab == 5: VerticalLayout {
+        spacing: 10px; alignment: start;
+        Body { text: "療程紀錄只存在這支手機的 App 私有空間;解除安裝會一併刪除。需要保留的場次請到「紀錄」開啟後按「匯出 CSV」。"; }
+        if App.error-log-note != "": Body { text: App.error-log-note; }
+        Notice { text: "開啟遙測後會把原始藍牙封包、連線與療程事件傳給開發者的收集器(不含姓名或裝置名稱)。預設關閉,選擇會被記住。"; font-size: 12px; }
+        Body { text: App.telemetry-status; }
+        Btn { text: App.telemetry-on ? "關閉上傳" : "開啟上傳"; min-height: 44px; clicked => { App.telemetry-set(!App.telemetry-on); } }
+    }
+    if root.open: Rectangle { vertical-stretch: 1; }
+}
+
+// Slint's attribution widget, as its royalty-free licence asks.
+export component PhoneAbout inherits Rectangle {
+    in property <string> release-version;
+    callback close;
+    background: Theme.canvas;
+    TouchArea { }
+    VerticalLayout {
+        padding: 16px; spacing: 12px; alignment: center;
+        HorizontalLayout { alignment: center; LogoMark { size: 56px; } }
+        Text { text: "IRMS v" + root.release-version; font-size: 22px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; }
+        Body { text: "Android 開發版 · 真機驗收尚未進行"; horizontal-alignment: center; }
+        Rectangle {
+            height: 220px;
+            background: Palette.background;
+            border-width: 1px; border-color: Theme.edge; border-radius: 12px;
+            VerticalLayout { alignment: center; AboutSlint { } }
+        }
+        Btn { text: "關閉"; min-height: 48px; clicked => { root.close(); } }
+    }
+}
