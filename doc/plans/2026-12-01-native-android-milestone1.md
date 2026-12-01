@@ -58,6 +58,23 @@ Screenshots 01-29 were taken before the status-bar strip and the layout fixes be
 - arm64-v8a runtime (built and packaged only). API 26-30 location-permission path.
 - Independent review of the diff.
 
+## QA fixes (same day)
+
+- Activity stop ends and saves the session, switches LED/alarm off and disconnects (3 s bound);
+  the notice survives a process restart. Back on the root screen is held while a session runs.
+- All documented `configChanges` values are claimed; other recreations restart the process through
+  `RestartActivity`.
+- Android 11 and older: location permission and location services have their own notices.
+- The program is a library (`src/lib.rs`); the APK links it with `cargo rustc --crate-type cdylib`.
+- Gradle distribution and Skia prebuilts are checked against recorded SHA-256 values.
+- Emulator (API 34, simulator): HOME mid-session, bold text, back, theme-overlay recreation,
+  task removal and 360x640 passed. Screenshots: `android/build/screenshots/qa/`.
+- Second round: stop also cancels a connection attempt, wizard, wearing check or range
+  measurement and releases the link; exit does not wait again; no predictive-back opt-in (Back is a
+  key on every version); a dark strip sits behind the 3-button navigation bar. Switch that mode on an
+  emulator with `cmd overlay enable-exclusive --category`; plain `enable` leaves wrong insets.
+- Not run on Android 13 (only the API 34 image is installed).
+
 ## Not available on Android
 
 Program self-update, CSV export (no file picker), firmware installation, live share, voice cues,
@@ -65,13 +82,10 @@ Tauri data import, landscape.
 
 ## Known gaps
 
-- No foreground service: a session in the background may be throttled or killed. If Android
-  destroys the activity, the program saves the session and exits.
-- Some error texts still say "computer" / "Windows Bluetooth settings" (e.g. E-BT02).
+- No foreground service: a running session ends and is saved when the activity stops.
 - One unexplained activity teardown seconds after the first launch on a freshly booted emulator
   (it hit the old exit crash); not reproduced afterwards.
 - Native libraries are 4 KB aligned; 16 KB page-size devices need `-z max-page-size=16384`.
-- Desktop cargo commands now warn that `src/main.rs` is in two targets (bin and Android example).
 - Other btleplug Java exceptions on a real phone could still abort a debug build.
 
 ## Decisions for the owner

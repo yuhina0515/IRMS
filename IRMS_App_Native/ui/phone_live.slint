@@ -3,12 +3,13 @@ import { Theme, Btn, Card, Chip, Badge, Notice, App } from "theme.slint";
 import { Live } from "live.slint";
 
 component Counter inherits VerticalLayout {
+    in property <bool> compact;
     in property <string> label;
     in property <string> value;
     horizontal-stretch: 1;
     preferred-width: 0px;
     Text { text: root.label; font-size: 12px; color: Theme.dim; horizontal-alignment: center; }
-    Text { text: root.value; font-size: 20px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; }
+    Text { text: root.value; font-size: root.compact ? 16px : 20px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; }
 }
 
 component ValueRow inherits HorizontalLayout {
@@ -25,6 +26,22 @@ component Segment inherits Btn {
     quiet: !self.active;
 }
 
+// Target zone, personal limits and the current position on a 0-160 degree scale.
+component Ruler inherits Rectangle {
+    in property <bool> live;
+    height: 30px;
+    Rectangle { y: 10px; height: 10px; border-radius: 5px; background: Theme.raised; }
+    Rectangle {
+        x: parent.width * Live.zone-lo; y: 6px;
+        width: parent.width * (Live.zone-hi - Live.zone-lo); height: 18px;
+        border-radius: 5px; border-width: 2px;
+        border-color: Theme.good; background: Theme.good.with-alpha(0.2);
+    }
+    if App.comfort >= 0 && Live.ruler-is-knee: Rectangle { x: parent.width * App.comfort / 160; y: 2px; width: 3px; height: 26px; background: Theme.warn; }
+    if App.limit >= 0 && Live.ruler-is-knee: Rectangle { x: parent.width * App.limit / 160; y: 2px; width: 3px; height: 26px; background: Theme.danger; }
+    if root.live: Rectangle { x: parent.width * Live.ruler-pos - 2px; y: 0px; width: 4px; height: 30px; border-radius: 2px; background: Theme.ink; }
+}
+
 export component PhoneLive inherits VerticalLayout {
     in property <bool> compact: false;
     property <bool> live: App.conn == 2;
@@ -39,7 +56,8 @@ export component PhoneLive inherits VerticalLayout {
             if !root.compact: Text { text: Live.subtitle; font-size: 12px; color: Theme.dim; overflow: elide; }
         }
         if !App.calibrated: Btn { text: "尚未校準 · 校準"; ink: Theme.warn; enabled: root.live && !App.session-locked; clicked => { App.wizard-open = true; } }
-        if App.calibrated: Btn { text: "✔ 重新校準"; quiet: true; enabled: root.live && !App.session-locked; clicked => { App.wizard-open = true; } }
+        // Disabled during a session anyway; a small screen gives its height to the pose.
+        if App.calibrated && !(root.compact && App.session-locked): Btn { text: "✔ 重新校準"; quiet: true; enabled: root.live && !App.session-locked; clicked => { App.wizard-open = true; } }
     }
 
     band := Rectangle {
@@ -64,28 +82,17 @@ export component PhoneLive inherits VerticalLayout {
         }
     }
 
-    Card {
+    if !root.compact: Card {
+        vertical-stretch: 0;
         VerticalLayout {
-            padding: root.compact ? 8px : 12px; spacing: root.compact ? 0px : 4px;
+            padding: 12px; spacing: 4px;
             HorizontalLayout {
                 Text { text: "主指標 · " + Live.metric-label; font-size: 12px; color: Theme.dim; horizontal-stretch: 1; overflow: elide; }
                 Text { text: Live.zone-text + " 目標"; font-size: 12px; color: Theme.dim; }
             }
-            Text { text: root.live ? Live.metric-text : "—"; font-size: root.compact ? 44px : 68px; font-weight: root.live ? 700 : 500; color: root.live ? Theme.ink : Theme.dim; horizontal-alignment: center; }
-            Rectangle {
-                height: 30px;
-                Rectangle { y: 10px; height: 10px; border-radius: 5px; background: Theme.raised; }
-                Rectangle {
-                    x: parent.width * Live.zone-lo; y: 6px;
-                    width: parent.width * (Live.zone-hi - Live.zone-lo); height: 18px;
-                    border-radius: 5px; border-width: 2px;
-                    border-color: Theme.good; background: Theme.good.with-alpha(0.2);
-                }
-                if App.comfort >= 0 && Live.ruler-is-knee: Rectangle { x: parent.width * App.comfort / 160; y: 2px; width: 3px; height: 26px; background: Theme.warn; }
-                if App.limit >= 0 && Live.ruler-is-knee: Rectangle { x: parent.width * App.limit / 160; y: 2px; width: 3px; height: 26px; background: Theme.danger; }
-                if root.live: Rectangle { x: parent.width * Live.ruler-pos - 2px; y: 0px; width: 4px; height: 30px; border-radius: 2px; background: Theme.ink; }
-            }
-            if !root.compact: HorizontalLayout {
+            Text { text: root.live ? Live.metric-text : "—"; font-size: 68px; font-weight: root.live ? 700 : 500; color: root.live ? Theme.ink : Theme.dim; horizontal-alignment: center; }
+            Ruler { live: root.live; }
+            HorizontalLayout {
                 spacing: 8px;
                 Text { text: "0°"; font-size: 11px; color: Theme.dim; }
                 Text {
@@ -97,6 +104,20 @@ export component PhoneLive inherits VerticalLayout {
         }
     }
 
+    // Small screens: the same content side by side.
+    if root.compact: Card {
+        vertical-stretch: 0;
+        HorizontalLayout {
+            padding: 6px; padding-left: 10px; padding-right: 10px; spacing: 10px;
+            Text { min-width: 84px; text: root.live ? Live.metric-text : "—"; font-size: 36px; font-weight: root.live ? 700 : 500; color: root.live ? Theme.ink : Theme.dim; horizontal-alignment: center; vertical-alignment: center; }
+            VerticalLayout {
+                horizontal-stretch: 1; alignment: center;
+                Text { text: Live.metric-label + " · 目標 " + Live.zone-text; font-size: 12px; color: Theme.dim; overflow: elide; }
+                Ruler { live: root.live; }
+            }
+        }
+    }
+
     pose := Rectangle {
         vertical-stretch: 1;
         min-height: 0px;
@@ -104,7 +125,7 @@ export component PhoneLive inherits VerticalLayout {
         border-radius: Theme.radius;
         background: Theme.raised;
         VerticalLayout {
-            padding: 6px; spacing: 4px;
+            padding: root.compact ? 4px : 6px; spacing: root.compact ? 2px : 4px;
             HorizontalLayout {
                 spacing: 4px;
                 Segment { text: "2D"; active: !root.trend-shown && App.pose-view == 0; clicked => { root.trend-shown = false; App.pose-view = 0; } }
@@ -182,13 +203,14 @@ export component PhoneLive inherits VerticalLayout {
     }
 
     Card {
+        vertical-stretch: 0;
         VerticalLayout {
-            padding: root.compact ? 6px : 10px; spacing: 6px;
+            padding: root.compact ? 4px : 10px; spacing: root.compact ? 4px : 6px;
             HorizontalLayout {
                 spacing: 6px;
-                Counter { label: "已完成"; value: Live.reps-text; }
-                Counter { label: "本次保持"; value: Live.hold-text; }
-                Counter { label: "療程時間"; value: Live.time-text; }
+                Counter { compact: root.compact; label: "已完成"; value: Live.reps-text; }
+                Counter { compact: root.compact; label: "本次保持"; value: Live.hold-text; }
+                Counter { compact: root.compact; label: "療程時間"; value: Live.time-text; }
             }
             Rectangle {
                 height: 6px; border-radius: 3px; background: Theme.raised;

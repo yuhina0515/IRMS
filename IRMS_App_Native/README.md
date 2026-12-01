@@ -39,7 +39,8 @@ Phone portrait build of the same program (`ui/phone*.slint`, `src/platform.rs`, 
 Development id `com.irms.app.native.dev`, debug signing only, not validated on a physical phone.
 Needs the Rust targets `aarch64-linux-android` and `x86_64-linux-android`, the Android SDK with
 NDK 27, and JDK 17+. `ANDROID_HOME`, `NDK_HOME` and `JAVA_HOME` override the script defaults.
-The Skia renderer's build script downloads its prebuilt library on the first build.
+The build script downloads the Skia renderer's prebuilt library and checks it against the SHA-256
+recorded in `android/build-apk.ps1`.
 
 ```powershell
 ./android/build-apk.ps1
@@ -51,6 +52,9 @@ Debuggable builds accept the developer switches, for example
 
 Not available on Android yet: program self-update, CSV export, firmware installation (the check
 works), live share, voice cues, and the one-time import of Tauri records.
+
+A running session ends and is saved when the app leaves the screen (there is no background
+recording), and back on the first screen does not leave while a session runs.
 
 ## Windows signing
 

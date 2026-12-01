@@ -33,6 +33,11 @@ pub fn runtime_builder() -> tokio::runtime::Builder {
 pub const BLUETOOTH_PERMISSION_NOTICE: &str =
     "尚未允許「附近的裝置」權限。請允許後再按一次「連線裝置」;若沒有跳出詢問,請到系統設定的應用程式權限開啟";
 pub const BLUETOOTH_OFF_NOTICE: &str = "手機藍牙沒有開啟。請開啟藍牙後再按「連線裝置」";
+/// Android 11 and older scan only with the location permission and location services on.
+pub const LOCATION_PERMISSION_NOTICE: &str =
+    "尚未允許「位置」權限(這個 Android 版本掃描藍牙需要它)。請允許後再按「連線裝置」;若沒有跳出詢問,請到系統設定的應用程式權限開啟";
+pub const LOCATION_OFF_NOTICE: &str =
+    "手機的定位服務沒有開啟(這個 Android 版本掃描藍牙需要它)。請開啟定位後再按「連線裝置」";
 
 /// Checked before every scan or connect. On Android a scan without the permission throws inside
 /// btleplug and aborts the process, so it must not start.
@@ -63,10 +68,20 @@ pub fn save_csv_path(_name: &str) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "android")]
-pub use android::data_dir;
+pub use android::{data_dir, keep_stop_notice, on_lifecycle, take_stop_notice};
+
+/// The activity left the screen (`Stopped`; not a mere pause) or came back.
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy)]
+pub enum Lifecycle {
+    Stopped,
+    Resumed,
+}
 
 #[cfg(target_os = "android")]
 mod android {
+    use slint::android::android_activity::{MainEvent, PollEvent};
+    use std::cell::RefCell;
     use std::ffi::{c_char, c_int, c_void, CString};
     use std::path::PathBuf;
     use std::sync::OnceLock;
@@ -78,7 +93,8 @@ mod android {
     const ACTIVITY: &str = "com/irms/app/nativeapp/MainActivity";
 
     pub fn bluetooth_ready() -> Result<(), String> {
-        // MainActivity.bluetoothState: 0 ready, 1 permission missing (asks again), 2 Bluetooth off.
+        // MainActivity.bluetoothState: 0 ready, 1 nearby-devices permission missing (asks again),
+        // 2 Bluetooth off, 3 location permission missing (asks again), 4 location services off.
         let state = || -> Option<i32> {
             let env = JVM.get()?.attach_current_thread_permanently().ok()?;
             let class = jni::objects::JClass::from(ACTIVITY_CLASS.get()?.as_obj().into_inner());
@@ -92,6 +108,8 @@ mod android {
         match state() {
             Some(0) => Ok(()),
             Some(2) => Err(super::BLUETOOTH_OFF_NOTICE.into()),
+            Some(3) => Err(super::LOCATION_PERMISSION_NOTICE.into()),
+            Some(4) => Err(super::LOCATION_OFF_NOTICE.into()),
             Some(_) => Err(super::BLUETOOTH_PERMISSION_NOTICE.into()),
             None => {
                 log(ERROR, "Bluetooth state check failed");
@@ -100,9 +118,50 @@ mod android {
         }
     }
 
+    type LifecycleHandler = Box<dyn Fn(super::Lifecycle)>;
+    thread_local! {
+        // Set and called on the thread that runs the event loop.
+        static LIFECYCLE: RefCell<Option<LifecycleHandler>> = const { RefCell::new(None) };
+    }
+
+    pub fn on_lifecycle(handler: impl Fn(super::Lifecycle) + 'static) {
+        LIFECYCLE.set(Some(Box::new(handler)));
+    }
+
+    fn lifecycle(event: &PollEvent<'_>) {
+        let event = match event {
+            PollEvent::Main(MainEvent::Stop) => super::Lifecycle::Stopped,
+            PollEvent::Main(MainEvent::Resume { .. }) => super::Lifecycle::Resumed,
+            _ => return,
+        };
+        LIFECYCLE.with_borrow(|handler| {
+            if let Some(handler) = handler {
+                handler(event);
+            }
+        });
+    }
+
     /// The app-private files directory (database, preferences, error log, content packs).
     pub fn data_dir() -> Option<PathBuf> {
         DATA_DIR.get().cloned()
+    }
+
+    fn stop_notice_file() -> Option<PathBuf> {
+        data_dir().map(|dir| dir.join("stop-notice.txt"))
+    }
+
+    /// Keeps the "why the session ended" text for a launch after the process was ended.
+    pub fn keep_stop_notice(text: &str) {
+        if let Some(Err(e)) = stop_notice_file().map(|file| std::fs::write(file, text)) {
+            log(ERROR, &format!("stop notice not kept: {e}"));
+        }
+    }
+
+    pub fn take_stop_notice() -> Option<String> {
+        let file = stop_notice_file()?;
+        let text = std::fs::read_to_string(&file).ok()?;
+        let _ = std::fs::remove_file(&file);
+        Some(text)
     }
 
     pub fn attach_current_thread() {
@@ -170,11 +229,11 @@ mod android {
         if let Some(dir) = app.internal_data_path() {
             let _ = DATA_DIR.set(dir);
         }
-        if let Err(e) = slint::android::init(app) {
+        if let Err(e) = slint::android::init_with_event_listener(app, lifecycle) {
             log(ERROR, &format!("Slint backend failed to start: {e}"));
         } else {
             log(INFO, "starting");
-            match crate::main() {
+            match crate::run() {
                 Ok(()) => log(INFO, "event loop ended"),
                 Err(e) => log(ERROR, &format!("stopped with an error: {e}")),
             }

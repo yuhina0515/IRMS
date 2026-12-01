@@ -30,6 +30,18 @@ export component MainWindow inherits Window {
     property <bool> settings-open: false;
     property <bool> action-open: false;
 
+    // Why the last session ended when the app left the screen; set by Rust, dismissed by the wearer.
+    in-out property <string> stop-notice;
+    // Back was pressed at the root screen while leaving would end or lose a session.
+    property <bool> back-hint: false;
+    property <bool> running: Live.running;
+    property <bool> unsaved: App.save-pending;
+    changed unsaved => { root.back-hint = false; }
+    changed running => {
+        root.back-hint = false;
+        if self.running { root.stop-notice = ""; }
+    }
+
     // The window covers the whole screen: keep controls out of the system bars and above the keyboard.
     property <bool> keyboard-up: self.virtual-keyboard-size.height > 0px;
     property <length> top-edge: self.safe-area-insets.top;
@@ -50,6 +62,8 @@ export component MainWindow inherits Window {
         if App.view == 4 && root.settings-open { root.settings-open = false; return true; }
         if App.view == 1 && root.action-open { root.action-open = false; return true; }
         if App.view != 0 { App.view = 0; return true; }
+        // Leaving ends the session, so back alone does not leave.
+        if Live.running || App.save-pending { root.back-hint = true; return true; }
         return false;
     }
 
@@ -68,6 +82,14 @@ export component MainWindow inherits Window {
         // The system draws white status bar icons; a fixed dark strip keeps them readable in both
         // day and night themes.
         Rectangle { x: 0; y: 0; width: parent.width; height: root.top-edge; background: #17231f; }
+
+        // The 3-button navigation bar also draws white icons here (the gesture handle, with its
+        // smaller inset, adapts by itself).
+        if root.safe-area-insets.bottom > 32px: Rectangle {
+            x: 0; y: parent.height - self.height;
+            width: parent.width; height: root.safe-area-insets.bottom;
+            background: #17231f;
+        }
 
         Rectangle {
             x: root.safe-area-insets.left; y: root.top-edge;
@@ -101,6 +123,17 @@ export component MainWindow inherits Window {
                     padding-left: 10px; padding-right: 10px; padding-top: 4px; spacing: 4px;
                     if App.storage-error != "": Notice { text: App.storage-error; kind: 2; font-size: 12px; }
                     if App.feedback-error != "": Notice { text: App.feedback-error; kind: 2; font-size: 12px; }
+                }
+                if root.stop-notice != "" || (root.back-hint && (Live.running || App.save-pending)): VerticalLayout {
+                    padding-left: 10px; padding-right: 10px; padding-top: 4px; spacing: 4px;
+                    if root.stop-notice != "": Notice {
+                        text: root.stop-notice; kind: 3; font-size: 12px;
+                        VerticalLayout { alignment: center; Btn { text: "知道了"; clicked => { root.stop-notice = ""; } } }
+                    }
+                    if root.back-hint && (Live.running || App.save-pending): Notice {
+                        text: App.save-pending ? "療程紀錄尚未儲存。請先按「重試儲存」再離開 App。" : "療程進行中。要離開 App,請先按「結束療程」。";
+                        kind: 3; font-size: 12px;
+                    }
                 }
                 content := Rectangle {
                     vertical-stretch: 1;

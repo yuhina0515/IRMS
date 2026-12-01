@@ -304,7 +304,7 @@ export component PhoneSettings inherits VerticalLayout {
         spacing: 10px; alignment: start;
         Text { text: App.conn == 2 ? App.device-name + " · 已連線" : App.conn == 1 ? "連線中…" : "未連線"; font-size: 15px; color: Theme.ink; wrap: word-wrap; }
         Btn { text: App.conn == 2 ? "中斷連線" : App.conn == 1 ? "取消連線" : "連線裝置"; min-height: 48px; enabled: !App.closing && !App.disconnecting; clicked => { App.request-connect(); } }
-        Notice { text: "連線只代表收得到資料;角度是否可信取決於校準。請允許「附近的裝置」權限並開啟藍牙。"; }
+        Notice { text: "連線只代表收得到資料;角度是否可信取決於校準。請開啟藍牙並允許權限(Android 12 以上為「附近的裝置」;11 以下為「位置」,且要開啟定位服務)。"; }
         Body { text: "判定目前只支援膝關節 (Knee Flexion)。"; }
         Body { text: Live.stats; }
     }

@@ -33,18 +33,6 @@ jni-utils = "0.1"
 rfd = { version = "0.16", default-features = false }
 windows = { version = "0.61.3", features = ["Win32_System_Com", "Win32_Media_Speech", "Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
-[features]
-# Set only by android/build-apk.ps1.
-android-app = []
-
-# The Android library: the same crate root as the Windows binary, built as a shared object. An
-# example target keeps it out of every desktop build (required-features).
-[[example]]
-name = "irms_android"
-path = "src/main.rs"
-crate-type = ["cdylib"]
-required-features = ["android-app"]
-
 # Optimized but quick to link; used for the Android debug APK.
 [profile.android-dev]
 inherits = "release"

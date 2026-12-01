@@ -4,10 +4,14 @@ import android.Manifest;
 import android.app.NativeActivity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
+import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.location.LocationManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Process;
+import android.provider.Settings;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.view.WindowManager;
@@ -27,19 +31,47 @@ public class MainActivity extends NativeActivity {
     private static volatile WeakReference<MainActivity> current = new WeakReference<>(null);
 
     /**
-     * Called from native code before every scan or connect: 0 ready, 1 permission missing (asks
-     * again), 2 Bluetooth off.
+     * Called from native code before every scan or connect: 0 ready, 1 nearby-devices permission
+     * missing (asks again), 2 Bluetooth off, 3 location permission missing (Android 11 and older,
+     * asks again), 4 location services off (Android 11 and older: a scan would find nothing).
      */
     public static int bluetoothState() {
         MainActivity activity = current.get();
-        if (activity == null) return 1;
+        boolean needsLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.S;
+        if (activity == null) return needsLocation ? 3 : 1;
         if (!activity.missingBlePermissions().isEmpty()) {
             activity.runOnUiThread(activity::requestBlePermissions);
-            return 1;
+            return needsLocation ? 3 : 1;
         }
         BluetoothManager manager = activity.getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
-        return adapter != null && adapter.isEnabled() ? 0 : 2;
+        if (adapter == null || !adapter.isEnabled()) return 2;
+        return needsLocation && !activity.locationEnabled() ? 4 : 0;
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean locationEnabled() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            LocationManager location = getSystemService(LocationManager.class);
+            return location != null && location.isLocationEnabled();
+        }
+        return Settings.Secure.getInt(getContentResolver(), Settings.Secure.LOCATION_MODE,
+                Settings.Secure.LOCATION_MODE_OFF) != Settings.Secure.LOCATION_MODE_OFF;
+    }
+
+    /**
+     * The native program can start only once per process and ends the process with its activity.
+     * When Android rebuilds the activity (a configuration change the manifest cannot claim, such as
+     * a system theme overlay), another process therefore starts the app again.
+     */
+    @Override
+    protected void onDestroy() {
+        if (isChangingConfigurations()) {
+            startActivity(new Intent(this, RestartActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(RestartActivity.OLD_PROCESS, Process.myPid()));
+        }
+        super.onDestroy();
     }
 
     @Override

@@ -32,8 +32,40 @@ foreach ($path in $env:ANDROID_HOME, $bin, $env:JAVA_HOME) {
 }
 
 $targets = @{ 'arm64-v8a' = 'aarch64-linux-android'; 'x86_64' = 'x86_64-linux-android' }
+$meta = cargo metadata --manifest-path (Join-Path $crate 'Cargo.toml') --locked --format-version 1 `
+    --filter-platform aarch64-linux-android | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
+
+# skia-bindings downloads a prebuilt Skia without checking it. Fetch it here, compare it with the
+# recorded hash and hand the verified file to its build script. The hashes are the asset digests of
+# the rust-skia/skia-binaries release of this version; update both together with the version.
+$skiaVersion = '0.153.3'
+$skiaCommit = 'b7f043e0b1e2a850e702'
+$skiaHashes = @{
+    'aarch64-linux-android' = '0d917b608d03632fa8428e00ff715bbe5663f89618893a5e0265ffea3e6cf519'
+    'x86_64-linux-android'  = 'a424123841ff47e99270ac836e892686a95f27c814cd026a5bafc2e80df794b1'
+}
+$locked = @($meta.packages | Where-Object { $_.name -eq 'skia-bindings' }).version
+if ($locked -ne $skiaVersion) { throw "skia-bindings is $locked; record the hashes for it (recorded: $skiaVersion)" }
+$skiaCache = Join-Path $crate "target\skia-prebuilt\$skiaVersion"
+New-Item -ItemType Directory -Force $skiaCache | Out-Null
+function Get-VerifiedSkia([string]$Triple) {
+    $file = "skia-binaries-$skiaCommit-$Triple-ganesh-gl-jpegd-jpege-pdf-vulkan.tar.gz"
+    $path = Join-Path $skiaCache $file
+    if (-not (Test-Path $path)) {
+        Invoke-WebRequest "https://github.com/rust-skia/skia-binaries/releases/download/$skiaVersion/$file" -OutFile $path
+    }
+    $hash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $skiaHashes[$Triple]) {
+        Remove-Item $path
+        throw "Skia prebuilt for $Triple has SHA-256 $hash, expected $($skiaHashes[$Triple])"
+    }
+    return 'file://' + $path.Replace('\', '/')
+}
+
 $jniLibs = Join-Path $android 'app\src\main\jniLibs'
 if (Test-Path $jniLibs) { Remove-Item $jniLibs -Recurse -Force }
+$skiaUrlBefore = $env:SKIA_BINARIES_URL
 
 foreach ($name in $Abi) {
     $triple = $targets[$name]
@@ -44,13 +76,17 @@ foreach ($name in $Abi) {
     Set-Item "env:CXX_$under" (Join-Path $bin "$triple$MinSdk-clang++.cmd")
     Set-Item "env:AR_$under" (Join-Path $bin 'llvm-ar.exe')
     Set-Item "env:CARGO_TARGET_$($under.ToUpper())_LINKER" $clang
+    # A changed URL makes the build script run again and unpack the verified file.
+    $env:SKIA_BINARIES_URL = Get-VerifiedSkia $triple
+    $env:FORCE_SKIA_BUILD = $null
     Write-Host "== cargo ($name)"
-    cargo build --manifest-path (Join-Path $crate 'Cargo.toml') --locked --target $triple `
-        --profile android-dev --features android-app --example irms_android
+    # The shared object is the library target built as a cdylib; desktop builds keep it an rlib.
+    cargo rustc --manifest-path (Join-Path $crate 'Cargo.toml') --locked --target $triple `
+        --profile android-dev --lib --crate-type cdylib
     if ($LASTEXITCODE -ne 0) { throw "cargo failed for $name" }
     $out = Join-Path $jniLibs $name
     New-Item -ItemType Directory -Force $out | Out-Null
-    $lib = Join-Path $crate "target\$triple\android-dev\examples\libirms_android.so"
+    $lib = Join-Path $crate "target\$triple\android-dev\libirms_app_native.so"
     Copy-Item $lib (Join-Path $out 'libirms_android.so')
     & (Join-Path $bin 'llvm-strip.exe') --strip-unneeded (Join-Path $out 'libirms_android.so')
     # The C++ runtime ships with the app when the library links it dynamically (Skia).
@@ -60,10 +96,9 @@ foreach ($name in $Abi) {
     }
 }
 
+$env:SKIA_BINARIES_URL = $skiaUrlBefore
+
 # Java glue, from the crate versions this build actually links.
-$meta = cargo metadata --manifest-path (Join-Path $crate 'Cargo.toml') --locked --format-version 1 `
-    --filter-platform aarch64-linux-android | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
 $generated = Join-Path $android 'app\build\irms-generated'
 if (Test-Path $generated) { Remove-Item $generated -Recurse -Force }
 $java = Join-Path $generated 'java'

@@ -10,18 +10,20 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
-    <!-- allowBackup off: session records stay on this phone. -->
+    <!-- allowBackup off: session records stay on this phone.
+         No enableOnBackInvokedCallback: Slint registers its callback only on API 34+, so opting in
+         would let Back skip the app's own handling on Android 13. Back arrives as a key instead. -->
     <application
         android:allowBackup="false"
-        android:enableOnBackInvokedCallback="true"
         android:hasCode="true"
         android:icon="@drawable/ic_launcher"
         android:label="IRMS Dev"
         android:theme="@style/Theme.Irms">
-        <!-- Portrait only for now; configChanges keeps the activity (and the program) alive. -->
+        <!-- Portrait only for now. configChanges keeps the activity (and the program) alive; every
+             documented value is listed. RestartActivity covers the changes that still rebuild it. -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale|navigation"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection|density|colorMode|fontWeightAdjustment|grammaticalGender"
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="portrait"
@@ -32,5 +34,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".RestartActivity"
+            android:exported="false"
+            android:process=":restart"
+            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 </manifest>
