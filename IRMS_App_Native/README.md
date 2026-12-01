@@ -33,6 +33,25 @@ from the installed Visual Studio redistributable directory (`-VcRuntime` can
 specify its path). The installer and uninstaller close a running IRMS by themselves.
 Uninstall retains session data. It does not install WebView2. A manual install leaves an installed Tauri app alone; the Tauri updater path (`/UPDATE`) replaces it, and native self-updates (`/SELFUPDATE`) never touch it.
 
+## Android development build
+
+Phone portrait build of the same program (`ui/phone*.slint`, `src/platform.rs`, `android/`).
+Development id `com.irms.app.native.dev`, debug signing only, not validated on a physical phone.
+Needs the Rust targets `aarch64-linux-android` and `x86_64-linux-android`, the Android SDK with
+NDK 27, and JDK 17+. `ANDROID_HOME`, `NDK_HOME` and `JAVA_HOME` override the script defaults.
+The Skia renderer's build script downloads its prebuilt library on the first build.
+
+```powershell
+./android/build-apk.ps1
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Debuggable builds accept the developer switches, for example
+`adb shell "am start -n com.irms.app.native.dev/com.irms.app.nativeapp.MainActivity --es irms_args '--simulate --view 2'"`.
+
+Not available on Android yet: program self-update, CSV export, firmware installation (the check
+works), live share, voice cues, and the one-time import of Tauri records.
+
 ## Windows signing
 
 This release is unsigned. Windows Smart App Control may block both the installer

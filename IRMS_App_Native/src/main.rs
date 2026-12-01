@@ -37,6 +37,7 @@ mod leg3d;
 mod module_ui;
 mod outputs;
 mod pipeline;
+mod platform;
 mod preferences;
 mod range_ui;
 mod share_ui;
@@ -386,7 +387,7 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 
 fn main() -> Result<(), slint::PlatformError> {
     // 預設資料庫只允許一個執行個體；第二次啟動會把已開啟的視窗帶到前景。指定 --db 的是獨立資料庫。
-    let _single = if std::env::args().any(|a| a == "--db") {
+    let _single = if platform::args().iter().any(|a| a == "--db") {
         None
     } else {
         match instance::acquire(&format!(
@@ -398,6 +399,8 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
     // 安裝後預設採用已驗證的軟體渲染；保留環境變數供開發者切換後端。
+    // Android has a single backend, set up before this function runs (platform.rs).
+    #[cfg(not(target_os = "android"))]
     if std::env::var_os("SLINT_BACKEND").is_none() {
         slint::BackendSelector::new()
             .backend_name("winit".into())
@@ -414,7 +417,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Prototype switches, mainly for snapshots: --night, --view N, --settings-tab N,
     // --simulate (simulator instead of the real device), --connected, --calibrated, --mobility-demo, --wizard, --wizard-preset N, --run, --pose N, --search <text>, --db <path>, --action N, --inject-fault, --inject-slip S, --log, --snapshot-after S,
     // --snapshot <png>.
-    let args: Vec<String> = std::env::args().collect();
+    let args = platform::args();
     let has = |n: &str| args.iter().any(|a| a == n);
     let int = |n: &str| arg_value(&args, n).and_then(|v| v.parse::<i32>().ok());
     let log = has("--log");
@@ -454,7 +457,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.set_device_mode(real_mode_flag);
     // --real-ble: the connect button scans for a real IRMS device through irms_core::ble
     // instead of starting the simulator.
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let runtime = platform::runtime_builder()
         .worker_threads(2)
         .enable_all()
         .build()
@@ -680,11 +683,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     None => "找不到這場療程".to_string(),
                     Some(session) => match s.store.export_csv(session) {
                         Err(e) => format!("匯出失敗:{}", error_text::report(Op::Export, &e)),
-                        Ok((name, text)) => match rfd::FileDialog::new()
-                            .set_file_name(&name)
-                            .add_filter("CSV", &["csv"])
-                            .save_file()
-                        {
+                        Ok((name, text)) => match platform::save_csv_path(&name) {
                             None => String::new(),
                             Some(path) => match std::fs::write(&path, text) {
                                 Ok(()) => format!("已匯出:{}", path.display()),
@@ -737,11 +736,13 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     // Program updates: only for a normal run (default database, real device mode). A developer run
     // (custom database, simulator, snapshots) must never replace the installed app.
-    let updates_allowed = real_mode_flag
+    let content_updates_allowed = real_mode_flag
         && arg_value(&args, "--db").is_none()
         && !has("--snapshot")
         && !has("--no-update")
         && std::env::var_os("IRMS_NO_AUTOUPDATE").is_none();
+    // The self-updater installs a Windows installer; Android builds are replaced by hand.
+    let updates_allowed = content_updates_allowed && cfg!(not(target_os = "android"));
     // Content packs (session tips): installed ones live next to the database, so a custom --db keeps
     // its own set. An in-memory run keeps nothing and always shows the built-in content.
     let modules = {
@@ -750,7 +751,7 @@ fn main() -> Result<(), slint::PlatformError> {
         module_ui::Modules::new(
             irms_core::modules::Registry::new(root, env!("CARGO_PKG_VERSION")),
             builtin_tips,
-            updates_allowed,
+            content_updates_allowed,
         )
     };
     module_ui::wire(&ui, modules.clone(), runtime.handle().clone());
@@ -867,6 +868,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     app.set_conn(1);
                     real.borrow_mut().connect_error.clear();
                     host.rt.spawn(async move {
+                        if let Err(message) = platform::bluetooth_ready() {
+                            h.emit_json("native:connect-failed", json!(message));
+                            return;
+                        }
                         if let Err(message) = ble::ble_connect(&h, &h.state).await {
                             // A cancelled attempt (the wearer pressed "取消連線") is not an error.
                             if !message.contains(irms_core::ble_lifecycle::CANCELLED) {
@@ -1013,6 +1018,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let mut eased = [0.0_f64; 4];
     let mut drawn: Option<(leg3d::Scene, u32)> = None;
 
+    #[cfg(target_os = "android")]
+    let (last_sim, last_sessions) = (sim.clone(), sessions.clone());
     let timer = Timer::default();
     timer.start(
         TimerMode::Repeated,
@@ -1539,7 +1546,17 @@ fn main() -> Result<(), slint::PlatformError> {
         },
     );
 
-    ui.run()
+    let result = ui.run();
+    // Android never sends close-requested: the loop ends when the activity is destroyed.
+    #[cfg(target_os = "android")]
+    {
+        let mut s = last_sim.borrow_mut();
+        persist_preferences(&ui, &mut s, true);
+        if s.store.active() {
+            finish_session(&ui, &mut s, &last_sessions);
+        }
+    }
+    result
 }
 
 fn refresh_mobility(ui: &MainWindow, store: &Store) {
@@ -2062,6 +2079,10 @@ fn start_auto_reconnect_with(host: &NativeHost, attempts: u32, gap: Duration) {
                 "native:reconnecting",
                 json!({ "attempt": attempt, "max": attempts }),
             );
+            if let Err(message) = platform::bluetooth_ready() {
+                h.emit_json("native:connect-failed", json!(message));
+                return;
+            }
             match ble::ble_connect(&h, &h.state).await {
                 // The connection event updates the window.
                 Ok(_) => return,

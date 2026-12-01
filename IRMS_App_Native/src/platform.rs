@@ -1,0 +1,188 @@
+//! Differences between the Windows desktop program and the Android app. The rest of the crate stays
+//! platform free; Android-only startup (data directory, JNI setup for Bluetooth) lives here.
+
+use std::path::PathBuf;
+
+/// Command-line switches. Android has no command line: a debuggable build can pass them through the
+/// `IRMS_ARGS` environment variable, which MainActivity sets from a launch extra.
+pub fn args() -> Vec<String> {
+    #[cfg(not(target_os = "android"))]
+    {
+        std::env::args().collect()
+    }
+    #[cfg(target_os = "android")]
+    {
+        let extra = std::env::var("IRMS_ARGS").unwrap_or_default();
+        std::iter::once("irms".to_string())
+            .chain(extra.split_whitespace().map(String::from))
+            .collect()
+    }
+}
+
+/// The tokio runtime the program runs on. On Android, btleplug calls into Java from whatever thread
+/// polls its futures, so every runtime thread has to attach itself to the JVM.
+pub fn runtime_builder() -> tokio::runtime::Builder {
+    #[allow(unused_mut)]
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    #[cfg(target_os = "android")]
+    builder.on_thread_start(android::attach_current_thread);
+    builder
+}
+
+/// Notices for a Bluetooth state the wearer has to fix; shown as they are (error_text::APP_NOTICES).
+pub const BLUETOOTH_PERMISSION_NOTICE: &str =
+    "尚未允許「附近的裝置」權限。請允許後再按一次「連線裝置」;若沒有跳出詢問,請到系統設定的應用程式權限開啟";
+pub const BLUETOOTH_OFF_NOTICE: &str = "手機藍牙沒有開啟。請開啟藍牙後再按「連線裝置」";
+
+/// Checked before every scan or connect. On Android a scan without the permission throws inside
+/// btleplug and aborts the process, so it must not start.
+pub fn bluetooth_ready() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        android::bluetooth_ready()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(())
+    }
+}
+
+/// Where the user wants an exported CSV; `None` cancels.
+#[cfg(windows)]
+pub fn save_csv_path(name: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_file_name(name)
+        .add_filter("CSV", &["csv"])
+        .save_file()
+}
+
+/// No file dialog outside Windows yet; the phone screens do not offer the export.
+#[cfg(not(windows))]
+pub fn save_csv_path(_name: &str) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(target_os = "android")]
+pub use android::data_dir;
+
+#[cfg(target_os = "android")]
+mod android {
+    use std::ffi::{c_char, c_int, c_void, CString};
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+
+    static JVM: OnceLock<jni::JavaVM> = OnceLock::new();
+    static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+    // Looked up in JNI_OnLoad: native threads cannot find the app's classes by name.
+    static ACTIVITY_CLASS: OnceLock<jni::objects::GlobalRef> = OnceLock::new();
+    const ACTIVITY: &str = "com/irms/app/nativeapp/MainActivity";
+
+    pub fn bluetooth_ready() -> Result<(), String> {
+        // MainActivity.bluetoothState: 0 ready, 1 permission missing (asks again), 2 Bluetooth off.
+        let state = || -> Option<i32> {
+            let env = JVM.get()?.attach_current_thread_permanently().ok()?;
+            let class = jni::objects::JClass::from(ACTIVITY_CLASS.get()?.as_obj().into_inner());
+            let state = env.call_static_method(class, "bluetoothState", "()I", &[]);
+            if env.exception_check().unwrap_or(true) {
+                let _ = env.exception_clear();
+                return None;
+            }
+            state.ok()?.i().ok()
+        };
+        match state() {
+            Some(0) => Ok(()),
+            Some(2) => Err(super::BLUETOOTH_OFF_NOTICE.into()),
+            Some(_) => Err(super::BLUETOOTH_PERMISSION_NOTICE.into()),
+            None => {
+                log(ERROR, "Bluetooth state check failed");
+                Err("Bluetooth state check failed".into())
+            }
+        }
+    }
+
+    /// The app-private files directory (database, preferences, error log, content packs).
+    pub fn data_dir() -> Option<PathBuf> {
+        DATA_DIR.get().cloned()
+    }
+
+    pub fn attach_current_thread() {
+        if let Some(vm) = JVM.get() {
+            let _ = vm.attach_current_thread_permanently();
+        }
+    }
+
+    extern "C" {
+        fn _exit(status: c_int) -> !;
+    }
+
+    #[link(name = "log")]
+    extern "C" {
+        fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    }
+
+    const INFO: c_int = 4;
+    const ERROR: c_int = 6;
+
+    fn log(priority: c_int, message: &str) {
+        let text = CString::new(message.replace('\0', " ")).unwrap_or_default();
+        // SAFETY: both pointers are NUL-terminated strings that outlive the call.
+        unsafe { __android_log_write(priority, c"IRMS".as_ptr(), text.as_ptr()) };
+    }
+
+    /// Runs when MainActivity calls `System.loadLibrary`: btleplug (droidplug) resolves its Java
+    /// classes here, while the app's class loader is current.
+    #[no_mangle]
+    pub extern "system" fn JNI_OnLoad(vm: jni::JavaVM, _reserved: *const c_void) -> jni::sys::jint {
+        std::panic::set_hook(Box::new(|info| log(ERROR, &format!("panic: {info}"))));
+        match vm.get_env() {
+            Ok(env) => {
+                match env
+                    .find_class(ACTIVITY)
+                    .and_then(|class| env.new_global_ref(class))
+                {
+                    Ok(class) => {
+                        let _ = ACTIVITY_CLASS.set(class);
+                    }
+                    Err(e) => log(ERROR, &format!("JNI_OnLoad: no activity class: {e}")),
+                }
+                match jni_utils::init(&env)
+                    .map_err(|e| e.to_string())
+                    .and_then(|()| btleplug::platform::init(&env).map_err(|e| e.to_string()))
+                {
+                    Ok(()) => log(INFO, "Bluetooth bridge initialised"),
+                    Err(e) => log(
+                        ERROR,
+                        &format!("Bluetooth bridge failed to initialise: {e}"),
+                    ),
+                }
+            }
+            Err(e) => log(ERROR, &format!("JNI_OnLoad: no JNIEnv: {e}")),
+        }
+        // SAFETY: the pointer comes from the live JavaVM handed to us; a JavaVM is process wide.
+        if let Ok(vm) = unsafe { jni::JavaVM::from_raw(vm.get_java_vm_pointer()) } {
+            let _ = JVM.set(vm);
+        }
+        jni::sys::JNI_VERSION_1_6
+    }
+
+    #[no_mangle]
+    fn android_main(app: slint::android::AndroidApp) {
+        if let Some(dir) = app.internal_data_path() {
+            let _ = DATA_DIR.set(dir);
+        }
+        if let Err(e) = slint::android::init(app) {
+            log(ERROR, &format!("Slint backend failed to start: {e}"));
+        } else {
+            log(INFO, "starting");
+            match crate::main() {
+                Ok(()) => log(INFO, "event loop ended"),
+                Err(e) => log(ERROR, &format!("stopped with an error: {e}")),
+            }
+        }
+        // The Slint platform can be set up once per process; the next launch needs a new one.
+        // `_exit` skips the C++ static destructors: with render threads still alive they crash
+        // (seen in the emulator's EGL library). The database is already closed here.
+        // SAFETY: ends the process without returning; nothing is left to flush.
+        unsafe { _exit(0) };
+    }
+}

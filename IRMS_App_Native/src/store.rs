@@ -53,6 +53,9 @@ pub fn tauri_db_path() -> Option<PathBuf> {
 }
 
 pub fn default_path() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    let base = crate::platform::data_dir()?;
+    #[cfg(not(target_os = "android"))]
     let base = std::env::var_os("LOCALAPPDATA")?;
     Some(
         PathBuf::from(base)

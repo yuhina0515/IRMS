@@ -13,16 +13,43 @@ same-file = "1"
 chrono = "0.4"
 rusqlite = { version = "0.43", features = ["bundled"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
-slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "compat-1-2"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [build-dependencies]
 slint-build = "1"
 tauri-winres = "0.3.6"
 
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "compat-1-2"] }
+
+# jni/jni-utils match btleplug's droidplug backend, which needs a one-time init (src/platform.rs).
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1", default-features = false, features = ["std", "backend-android-activity-06", "compat-1-2"] }
+btleplug = "0.11"
+jni = "0.19"
+jni-utils = "0.1"
+
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.16", default-features = false }
 windows = { version = "0.61.3", features = ["Win32_System_Com", "Win32_Media_Speech", "Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[features]
+# Set only by android/build-apk.ps1.
+android-app = []
+
+# The Android library: the same crate root as the Windows binary, built as a shared object. An
+# example target keeps it out of every desktop build (required-features).
+[[example]]
+name = "irms_android"
+path = "src/main.rs"
+crate-type = ["cdylib"]
+required-features = ["android-app"]
+
+# Optimized but quick to link; used for the Android debug APK.
+[profile.android-dev]
+inherits = "release"
+lto = false
+codegen-units = 16
 
 [profile.release]
 opt-level = 3

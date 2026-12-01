@@ -77,6 +77,8 @@ impl Op {
 
 /// Sentences the app (or its core) writes itself that are not failures to explain: shown unchanged.
 const APP_NOTICES: &[&str] = &[
+    crate::platform::BLUETOOTH_PERMISSION_NOTICE,
+    crate::platform::BLUETOOTH_OFF_NOTICE,
     "分享碼應為 8 個英數字(例如 AB12-CD34)。",
     "主機已將你移出此分享。",
     "分享已結束。",

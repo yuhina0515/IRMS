@@ -1,0 +1,371 @@
+// Phone versions of the live session screen, the calibration wizard and the wearing check.
+import { Theme, Btn, Card, Chip, Badge, Notice, App } from "theme.slint";
+import { Live } from "live.slint";
+
+component Counter inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    Text { text: root.label; font-size: 12px; color: Theme.dim; horizontal-alignment: center; }
+    Text { text: root.value; font-size: 20px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; }
+}
+
+component ValueRow inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <color> ink: Theme.ink;
+    Text { text: root.name; font-size: 14px; color: root.ink; horizontal-stretch: 1; vertical-alignment: center; }
+    Text { text: root.value; font-size: 18px; font-weight: 700; color: root.ink; vertical-alignment: center; }
+}
+
+component Segment inherits Btn {
+    min-height: 36px;
+    horizontal-stretch: 1;
+    quiet: !self.active;
+}
+
+export component PhoneLive inherits VerticalLayout {
+    in property <bool> compact: false;
+    property <bool> live: App.conn == 2;
+    property <bool> trend-shown: false;
+    spacing: root.compact ? 6px : 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1; alignment: center;
+            Text { text: App.action-index >= 0 && App.action-index < App.actions.length ? App.actions[App.action-index].name : "沒有動作處方"; font-size: 18px; font-weight: 700; color: Theme.ink; overflow: elide; }
+            if !root.compact: Text { text: Live.subtitle; font-size: 12px; color: Theme.dim; overflow: elide; }
+        }
+        if !App.calibrated: Btn { text: "尚未校準 · 校準"; ink: Theme.warn; enabled: root.live && !App.session-locked; clicked => { App.wizard-open = true; } }
+        if App.calibrated: Btn { text: "✔ 重新校準"; quiet: true; enabled: root.live && !App.session-locked; clicked => { App.wizard-open = true; } }
+    }
+
+    band := Rectangle {
+        height: max(root.compact ? 52px : 64px, words.preferred-height + 12px);
+        border-radius: Theme.radius;
+        background: Live.coach-tone == 0 ? Theme.surface : Live.coach-tone == 1 ? Theme.good-bg : Live.coach-tone == 2 ? Theme.danger-bg : Theme.warn-bg;
+        border-width: Live.coach-tone == 2 ? 4px : 1px;
+        border-color: Live.coach-tone == 0 ? Theme.border : Live.coach-tone == 1 ? Theme.good : Live.coach-tone == 2 ? Theme.danger : Theme.warn;
+        HorizontalLayout {
+            padding-left: 14px; padding-right: 14px; spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                if Live.coach-tone != 0: Badge { kind: Live.coach-tone; size: 26px; }
+                if Live.coach-tone == 0: Rectangle { width: 26px; height: 26px; border-radius: 13px; border-width: 3px; border-color: Theme.edge; }
+            }
+            words := VerticalLayout {
+                alignment: center; horizontal-stretch: 1;
+                Text { text: Live.coach-title; font-size: root.compact ? 17px : 20px; font-weight: Live.coach-tone == 2 ? 800 : 700; color: Theme.ink; wrap: word-wrap; }
+                if Live.coach-sub != "": Text { text: Live.coach-sub; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                if Live.coach-right != "": Text { text: Live.coach-right; font-size: 13px; font-weight: 700; color: Theme.ink; }
+            }
+        }
+    }
+
+    Card {
+        VerticalLayout {
+            padding: root.compact ? 8px : 12px; spacing: root.compact ? 0px : 4px;
+            HorizontalLayout {
+                Text { text: "主指標 · " + Live.metric-label; font-size: 12px; color: Theme.dim; horizontal-stretch: 1; overflow: elide; }
+                Text { text: Live.zone-text + " 目標"; font-size: 12px; color: Theme.dim; }
+            }
+            Text { text: root.live ? Live.metric-text : "—"; font-size: root.compact ? 44px : 68px; font-weight: root.live ? 700 : 500; color: root.live ? Theme.ink : Theme.dim; horizontal-alignment: center; }
+            Rectangle {
+                height: 30px;
+                Rectangle { y: 10px; height: 10px; border-radius: 5px; background: Theme.raised; }
+                Rectangle {
+                    x: parent.width * Live.zone-lo; y: 6px;
+                    width: parent.width * (Live.zone-hi - Live.zone-lo); height: 18px;
+                    border-radius: 5px; border-width: 2px;
+                    border-color: Theme.good; background: Theme.good.with-alpha(0.2);
+                }
+                if App.comfort >= 0 && Live.ruler-is-knee: Rectangle { x: parent.width * App.comfort / 160; y: 2px; width: 3px; height: 26px; background: Theme.warn; }
+                if App.limit >= 0 && Live.ruler-is-knee: Rectangle { x: parent.width * App.limit / 160; y: 2px; width: 3px; height: 26px; background: Theme.danger; }
+                if root.live: Rectangle { x: parent.width * Live.ruler-pos - 2px; y: 0px; width: 4px; height: 30px; border-radius: 2px; background: Theme.ink; }
+            }
+            if !root.compact: HorizontalLayout {
+                spacing: 8px;
+                Text { text: "0°"; font-size: 11px; color: Theme.dim; }
+                Text {
+                    horizontal-stretch: 1; horizontal-alignment: center; font-size: 11px; color: Theme.dim;
+                    text: App.comfort < 0 ? "尚未量測個人角度範圍" : "舒適 " + App.comfort + "°" + (App.limit >= 0 ? " · 極限 " + App.limit + "°" : "");
+                }
+                Text { text: "160°"; font-size: 11px; color: Theme.dim; }
+            }
+        }
+    }
+
+    pose := Rectangle {
+        vertical-stretch: 1;
+        min-height: 0px;
+        clip: true;
+        border-radius: Theme.radius;
+        background: Theme.raised;
+        VerticalLayout {
+            padding: 6px; spacing: 4px;
+            HorizontalLayout {
+                spacing: 4px;
+                Segment { text: "2D"; active: !root.trend-shown && App.pose-view == 0; clicked => { root.trend-shown = false; App.pose-view = 0; } }
+                Segment { text: "3D"; active: !root.trend-shown && App.pose-view == 1; clicked => { root.trend-shown = false; App.pose-view = 1; } }
+                Segment { text: "數值"; active: !root.trend-shown && App.pose-view == 2; clicked => { root.trend-shown = false; App.pose-view = 2; } }
+                Segment { text: "趨勢"; active: root.trend-shown; clicked => { root.trend-shown = true; } }
+            }
+            stage := Rectangle {
+                vertical-stretch: 1;
+                min-height: 0px;
+                clip: true;
+                property <length> side: max(60px, min(self.width, self.height));
+                property <float> k: self.side / 300px;
+                if !root.live: Text { text: "尚無即時資料"; font-size: 17px; font-weight: 700; color: Theme.dim; horizontal-alignment: center; vertical-alignment: center; }
+                if root.live && !root.trend-shown && App.pose-view == 0: Rectangle {
+                    width: stage.side; height: stage.side;
+                    Path {
+                        width: parent.width; height: parent.height;
+                        viewbox-width: 300; viewbox-height: 300;
+                        commands: Live.limb-path;
+                        stroke: Theme.accent; stroke-width: 14px * stage.k;
+                        stroke-line-cap: round; stroke-line-join: round;
+                        fill: transparent;
+                    }
+                    Rectangle { x: Live.hip-x * 1px * stage.k - 8px; y: Live.hip-y * 1px * stage.k - 8px; width: 16px; height: 16px; border-radius: 8px; background: Theme.raised; border-width: 3px; border-color: Theme.accent; }
+                    Rectangle { x: Live.knee-x * 1px * stage.k - 8px; y: Live.knee-y * 1px * stage.k - 8px; width: 16px; height: 16px; border-radius: 8px; background: Theme.raised; border-width: 3px; border-color: Theme.accent; }
+                    Text { x: Live.knee-x * 1px * stage.k + 14px; y: Live.knee-y * 1px * stage.k - 22px; text: Live.knee-label; font-size: 14px; font-weight: 700; color: Theme.ink; }
+                    Rectangle { x: 40px * stage.k; y: 282px * stage.k; width: 220px * stage.k; height: 2px; background: Theme.edge; }
+                }
+                // Drag to orbit, double tap to reset.
+                if root.live && !root.trend-shown && App.pose-view == 1: Rectangle {
+                    width: stage.side; height: stage.side;
+                    Image { width: 100%; height: 100%; source: Live.leg3d-image; }
+                    TouchArea {
+                        property <float> from-yaw;
+                        property <float> from-pitch;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down {
+                                self.from-yaw = Live.cam-yaw;
+                                self.from-pitch = Live.cam-pitch;
+                            }
+                        }
+                        moved => {
+                            Live.cam-yaw = self.from-yaw + (self.mouse-x - self.pressed-x) / 1px * 0.6;
+                            Live.cam-pitch = clamp(self.from-pitch + (self.mouse-y - self.pressed-y) / 1px * 0.4, 0, 70);
+                        }
+                        double-clicked => { Live.cam-yaw = 35; Live.cam-pitch = 18; Live.cam-zoom = 1; }
+                    }
+                }
+                if root.live && !root.trend-shown && App.pose-view == 2: VerticalLayout {
+                    padding-left: 12px; padding-right: 12px; alignment: start; spacing: root.compact ? 0px : 6px;
+                    ValueRow { name: "膝角(判定主指標)"; value: App.angle-text; }
+                    ValueRow { name: "大腿(相對零位)"; value: App.thigh-text; }
+                    ValueRow { name: "小腿(相對零位)"; value: App.shin-text; }
+                    ValueRow { name: "側向差(主要反映佩戴)"; value: App.roll-text; ink: Theme.dim; }
+                }
+                if root.trend-shown: Rectangle {
+                    init => { Live.chart-w = self.width; Live.chart-h = self.height; }
+                    changed width => { Live.chart-w = self.width; }
+                    changed height => { Live.chart-h = self.height; }
+                    Rectangle {
+                        x: 0; y: parent.height * (1 - Live.zone-hi);
+                        width: parent.width; height: parent.height * (Live.zone-hi - Live.zone-lo);
+                        background: Theme.good.with-alpha(0.16);
+                    }
+                    if root.live: Path {
+                        width: parent.width; height: parent.height;
+                        viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+                        commands: Live.chart-path;
+                        stroke: Theme.accent; stroke-width: 2.5px; fill: transparent;
+                    }
+                }
+            }
+        }
+    }
+
+    Card {
+        VerticalLayout {
+            padding: root.compact ? 6px : 10px; spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                Counter { label: "已完成"; value: Live.reps-text; }
+                Counter { label: "本次保持"; value: Live.hold-text; }
+                Counter { label: "療程時間"; value: Live.time-text; }
+            }
+            Rectangle {
+                height: 6px; border-radius: 3px; background: Theme.raised;
+                Rectangle { x: 0; width: parent.width * Live.hold; height: parent.height; border-radius: 3px; background: Theme.good; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                if Live.alarm-active || Live.alarm-silenced: Btn { text: Live.alarm-silenced ? "已暫停警報" : "靜音 30 秒"; destructive: true; outline: 2px; min-height: 48px; enabled: Live.alarm-active; clicked => { Live.silence-alarm(); } }
+                Btn {
+                    // A session cannot start until the device is connected and calibrated.
+                    text: App.save-pending ? "重試儲存" : Live.running ? "結束療程" : !root.live ? "請先連線裝置" : !App.calibrated ? "請先完成校準" : "開始療程";
+                    primary: true; destructive: Live.running && !App.save-pending; min-height: 48px; horizontal-stretch: 1;
+                    enabled: !App.closing && !App.disconnecting && (App.save-pending || Live.running || (root.live && App.valid-angle && App.calibrated && App.actions.length > 0));
+                    clicked => { Live.toggle-run(); }
+                }
+            }
+        }
+    }
+}
+
+component Choice inherits Btn {
+    min-height: 44px;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+}
+
+component Label inherits Text {
+    font-size: 13px;
+    color: Theme.dim;
+}
+
+component CheckRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled;
+    height: 44px;
+    HorizontalLayout {
+        spacing: 10px; alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 22px; height: 22px; border-radius: 4px;
+                background: root.checked ? Theme.accent : transparent;
+                border-width: 2px; border-color: root.checked ? Theme.accent : Theme.edge;
+                if root.checked: Path {
+                    width: 22px; height: 22px; viewbox-width: 30; viewbox-height: 30;
+                    commands: "M 7 15.5 L 13 21.5 L 23 9.5";
+                    stroke: Theme.on-accent; stroke-width: 2.5px; fill: transparent;
+                }
+            }
+        }
+        Text { text: root.text; font-size: 14px; color: Theme.ink; vertical-alignment: center; }
+    }
+    TouchArea { clicked => { root.toggled(); } }
+}
+
+export component PhoneWizard inherits Rectangle {
+    background: Theme.canvas;
+    TouchArea { }
+    VerticalLayout {
+        padding: 14px; spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "校準精靈"; font-size: 13px; color: Theme.dim; horizontal-stretch: 1; vertical-alignment: center; }
+            if App.wizard-label != "": Chip { text: App.wizard-label; tone: Theme.ink; }
+        }
+        Text { text: App.wizard-title; font-size: 20px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+        if App.wizard-body != "": Text { text: App.wizard-body; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
+
+        if App.wizard-page == 0: VerticalLayout {
+            spacing: 6px;
+            Label { text: "內容"; }
+            HorizontalLayout {
+                spacing: 6px;
+                Choice { text: "校準"; active: App.wizard-preset == 0; clicked => { App.wizard-set-preset(0); } }
+                Choice { text: "活動度"; active: App.wizard-preset == 1; clicked => { App.wizard-set-preset(1); } }
+                Choice { text: "快速歸零"; active: App.wizard-preset == 2; clicked => { App.wizard-set-preset(2); } }
+            }
+            if App.wizard-preset == 2 && !App.wizard-has-stored: Notice { text: "沒有可沿用的校準,請先完成一次完整校準。"; kind: 2; }
+            Label { text: "穿戴的腿"; }
+            HorizontalLayout {
+                spacing: 6px;
+                Choice { text: "左腿"; active: App.wizard-side == 0; enabled: App.wizard-preset != 2; clicked => { App.wizard-set-side(0); } }
+                Choice { text: "右腿"; active: App.wizard-side == 1; enabled: App.wizard-preset != 2; clicked => { App.wizard-set-side(1); } }
+            }
+            if App.wizard-preset != 2: Label { text: "起始姿勢"; }
+            if App.wizard-preset != 2: HorizontalLayout {
+                spacing: 6px;
+                Choice { text: "站立"; active: App.wizard-posture == 0; clicked => { App.wizard-set-posture(0); } }
+                Choice { text: "長坐(腿伸直)"; active: App.wizard-posture == 1; clicked => { App.wizard-set-posture(1); } }
+                Choice { text: "仰躺"; active: App.wizard-posture == 2; clicked => { App.wizard-set-posture(2); } }
+            }
+            if App.wizard-preset != 2: HorizontalLayout {
+                spacing: 6px;
+                Choice { text: "坐姿(膝彎90°)"; active: App.wizard-posture == 3; clicked => { App.wizard-set-posture(3); } }
+                Choice { text: "其他姿勢"; active: App.wizard-posture == 4; clicked => { App.wizard-set-posture(4); } }
+            }
+            if App.wizard-preset != 2: CheckRow { text: "無法完全伸直"; checked: App.wizard-neutral; toggled => { App.wizard-set-neutral(!App.wizard-neutral); } }
+            if App.wizard-preset == 1: Notice { text: "髖部動作只用大腿感測器;請保持軀幹不動。外展的可信度低於前後方向。"; font-size: 12px; }
+        }
+
+        if App.wizard-page == 1 || App.wizard-page == 2: Rectangle {
+            vertical-stretch: 0;
+            background: Theme.raised; border-radius: min(Theme.radius, 12px);
+            VerticalLayout {
+                padding: 14px; spacing: 12px; alignment: start;
+                Rectangle {
+                    height: 10px; border-radius: 5px; background: Theme.surface;
+                    Rectangle { x: 0; width: parent.width * App.wizard-progress; height: parent.height; border-radius: 5px; background: App.wizard-tone == 2 ? Theme.danger : Theme.good; }
+                }
+                if App.wizard-status != "": Notice { text: App.wizard-status; kind: App.wizard-tone; }
+            }
+        }
+
+        if App.wizard-page == 3: VerticalLayout {
+            spacing: 8px;
+            if App.wizard-result != "": Rectangle {
+                background: Theme.raised; border-radius: min(Theme.radius, 12px);
+                VerticalLayout {
+                    padding: 12px;
+                    Text { text: App.wizard-result; font-size: 13px; color: App.wizard-tone == 2 ? Theme.danger : Theme.ink; wrap: word-wrap; }
+                }
+            }
+            if App.wizard-can-save-mobility: CheckRow { text: App.wizard-save-mobility ? "記錄這次活動度" : "不記錄這次活動度"; checked: App.wizard-save-mobility; toggled => { App.wizard-toggle-save(); } }
+            if App.wizard-status != "": Notice { text: App.wizard-status; kind: 2; }
+        }
+        Rectangle { vertical-stretch: 1; }
+        if App.wizard-page == 3 || (App.wizard-page == 2 && App.wizard-preset != 2): HorizontalLayout {
+            spacing: 8px; alignment: start;
+            Btn { text: "重新捕捉零位"; enabled: !App.wizard-busy; clicked => { App.wizard-recapture(); } }
+            if App.wizard-page == 3 && App.wizard-can-redo: Btn { text: "重做動作"; clicked => { App.wizard-redo(); } }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { text: "取消"; min-height: 48px; enabled: !App.wizard-busy; clicked => { App.wizard-cancel(); } }
+            Rectangle { horizontal-stretch: 1; }
+            if App.wizard-page == 2 && App.wizard-can-skip: Btn { text: "略過"; min-height: 48px; clicked => { App.wizard-skip(); } }
+            if App.wizard-page == 0: Btn { text: "開始"; primary: true; min-height: 48px; enabled: App.wizard-can-begin; clicked => { App.wizard-begin(); } }
+            if (App.wizard-page == 1 || App.wizard-page == 2) && !App.wizard-step-done: Btn {
+                text: App.wizard-busy ? "擷取中…" : "開始擷取 (" + round(App.wizard-seconds) + " 秒)";
+                primary: true; min-height: 48px; enabled: !App.wizard-busy;
+                clicked => { App.wizard-start(); }
+            }
+            if (App.wizard-page == 1 || App.wizard-page == 2) && App.wizard-step-done: Btn { text: "下一步"; primary: true; min-height: 48px; clicked => { App.wizard-next(); } }
+            if App.wizard-page == 3: Btn { text: "套用校準"; primary: true; min-height: 48px; enabled: App.wizard-can-apply; clicked => { App.wizard-apply(); } }
+        }
+    }
+}
+
+export component PhoneWearing inherits Rectangle {
+    background: Theme.canvas;
+    TouchArea { }
+    VerticalLayout {
+        padding: 16px; spacing: 10px;
+        Text { text: "療程前"; font-size: 13px; color: Theme.dim; }
+        Text { text: "穿戴檢查"; font-size: 22px; font-weight: 700; color: Theme.ink; }
+        Notice {
+            text: App.wearing-body; font-size: 15px;
+            kind: App.wearing-verdict >= 4 ? 2 : App.wearing-verdict >= 2 ? 3 : App.wearing-verdict == 1 ? 1 : 0;
+        }
+        if App.wearing-note != "": Notice { text: App.wearing-note; kind: 2; }
+        if App.wearing-page == 1: Rectangle {
+            height: 10px; border-radius: 5px; background: Theme.raised;
+            Rectangle { x: 0; width: parent.width * App.wearing-progress; height: parent.height; border-radius: 5px; background: Theme.good; }
+        }
+        Rectangle { vertical-stretch: 1; }
+        // Safe action last (at the thumb); starting despite the verdict is a quiet button above it.
+        if App.wearing-page == 2 && App.wearing-verdict >= 2: Btn {
+            text: App.wearing-verdict == 3 ? "不歸零直接開始" : "仍要開始";
+            quiet: true; destructive: App.wearing-verdict >= 4; ink: Theme.warn; min-height: 44px;
+            clicked => { App.wearing-start-anyway(); }
+        }
+        if App.wearing-page == 2 && App.wearing-verdict >= 2: Btn { text: "再檢查一次"; primary: App.wearing-verdict == 2; min-height: 48px; clicked => { App.wearing-retry(); } }
+        if App.wearing-page == 0: Btn { text: "開始檢查"; primary: true; min-height: 48px; clicked => { App.wearing-begin(); } }
+        if App.wearing-page == 2 && App.wearing-verdict == 3: Btn { text: "歸零並開始"; primary: true; min-height: 48px; clicked => { App.wearing-rezero(); } }
+        if App.wearing-page == 2 && App.wearing-verdict >= 4: Btn { text: "重新校準"; primary: true; min-height: 48px; clicked => { App.wearing-recalibrate(); } }
+        Btn { text: "取消"; min-height: 44px; clicked => { App.wearing-cancel(); } }
+    }
+}
