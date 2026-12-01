@@ -1005,10 +1005,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let real_mode = host.is_some();
     let reconnect_host = host.clone();
     let ui_w = ui.as_weak();
-    // Restored-from-minimized windows come back partly black with the software renderer; see
-    // `repaint-nudge` in app.slint.
+    // The software renderer only presents changed regions, so pixels the window surface lost stay
+    // blank: black after restore from minimized, white where the window was off screen. Repaint it
+    // whole after either; see `repaint-nudge` in app.slint.
     let mut was_minimized = false;
-    let mut restore_nudges = 0u8;
+    let mut last_position = ui.window().position();
+    let mut repaint_nudges = 0u8;
     // 3D pose: the shown angles ease toward the latest ones; redrawn only when the picture changes.
     let mut eased = [0.0_f64; 4];
     let mut drawn: Option<(leg3d::Scene, u32)> = None;
@@ -1020,12 +1022,14 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let Some(ui) = ui_w.upgrade() else { return };
             let minimized = ui.window().is_minimized();
-            if was_minimized && !minimized {
-                restore_nudges = 6;
+            let position = ui.window().position();
+            if !minimized && (was_minimized || position != last_position) {
+                repaint_nudges = 6;
             }
             was_minimized = minimized;
-            if restore_nudges > 0 && !minimized {
-                restore_nudges -= 1;
+            last_position = position;
+            if repaint_nudges > 0 && !minimized {
+                repaint_nudges -= 1;
                 ui.set_repaint_nudge(!ui.get_repaint_nudge());
             }
             let app = ui.global::<App>();
