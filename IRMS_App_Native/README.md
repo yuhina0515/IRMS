@@ -50,8 +50,12 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 Debuggable builds accept the developer switches, for example
 `adb shell "am start -n com.irms.app.native.dev/com.irms.app.nativeapp.MainActivity --es irms_args '--simulate --view 2'"`.
 
-Not available on Android yet: program self-update, CSV export, firmware installation (the check
-works), live share, voice cues, and the one-time import of Tauri records.
+"匯出 CSV" in a stored session opens the system document picker (no storage permission). The picker
+takes the app off the screen, so an idle device link is released; export is refused while a session,
+connection or measurement is under way.
+
+Not available on Android yet: program self-update, firmware installation (the check works), live
+share, voice cues, and the one-time import of Tauri records.
 
 A running session ends and is saved when the app leaves the screen (there is no background
 recording), and back on the first screen does not leave while a session runs.

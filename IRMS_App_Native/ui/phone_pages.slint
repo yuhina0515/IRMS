@@ -1,5 +1,5 @@
 // Phone versions of prescriptions, history, tools and settings. Not offered on the phone yet:
-// CSV export (needs a file picker), live share, voice cues, program self-update, firmware install.
+// live share, voice cues, program self-update, firmware install.
 import { Theme, Btn, Card, Chip, Field, Notice, LogoMark, App } from "theme.slint";
 import { Live } from "live.slint";
 import { AboutSlint, Palette } from "std-widgets.slint";
@@ -211,7 +211,13 @@ export component PhoneHistory inherits VerticalLayout {
                 vertical-stretch: 1; min-height: 0px; clip: true;
                 Text { x: 0; y: 0; width: parent.width; height: parent.height; text: App.review-summary; font-size: 13px; color: Theme.ink; wrap: word-wrap; vertical-alignment: top; }
             }
-            Btn { text: "刪除紀錄"; quiet: true; destructive: true; min-height: 44px; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-session(App.sessions[App.review].id); } }
+            if App.export-notice != "": Body { text: App.export-notice; }
+            HorizontalLayout {
+                spacing: 8px;
+                Btn { text: "刪除紀錄"; quiet: true; destructive: true; min-height: 44px; enabled: !App.session-locked && !App.closing && !App.disconnecting; clicked => { App.request-delete-session(App.sessions[App.review].id); } }
+                Rectangle { horizontal-stretch: 1; }
+                Btn { text: "匯出 CSV"; primary: true; min-height: 44px; clicked => { App.export-session(App.review); } }
+            }
         }
     }
 }
@@ -369,7 +375,7 @@ export component PhoneSettings inherits VerticalLayout {
     }
     if root.open && App.settings-tab == 5: VerticalLayout {
         spacing: 10px; alignment: start;
-        Body { text: "療程紀錄只存在這支手機的 App 私有空間;解除安裝會一併刪除,目前無法匯出。"; }
+        Body { text: "療程紀錄只存在這支手機的 App 私有空間;解除安裝會一併刪除。需要保留的場次請到「紀錄」開啟後按「匯出 CSV」。"; }
         if App.error-log-note != "": Body { text: App.error-log-note; }
         Notice { text: "開啟遙測後會把原始藍牙封包、連線與療程事件傳給開發者的收集器(不含姓名或裝置名稱)。預設關閉,選擇會被記住。"; font-size: 12px; }
         Body { text: App.telemetry-status; }

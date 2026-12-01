@@ -1,6 +1,7 @@
 //! Differences between the Windows desktop program and the Android app. The rest of the crate stays
 //! platform free; Android-only startup (data directory, JNI setup for Bluetooth) lives here.
 
+#[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
 
 /// Command-line switches. Android has no command line: a debuggable build can pass them through the
@@ -61,14 +62,78 @@ pub fn save_csv_path(name: &str) -> Option<PathBuf> {
         .save_file()
 }
 
-/// No file dialog outside Windows yet; the phone screens do not offer the export.
-#[cfg(not(windows))]
+/// No file dialog outside Windows; Android exports through `start_export` instead.
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn save_csv_path(_name: &str) -> Option<PathBuf> {
     None
 }
 
 #[cfg(target_os = "android")]
-pub use android::{data_dir, keep_stop_notice, on_lifecycle, take_stop_notice};
+pub use android::{
+    data_dir, keep_stop_notice, on_lifecycle, start_export, take_export_result, take_stop_notice,
+};
+
+/// How an export through the Android document picker ended.
+#[cfg(any(target_os = "android", test))]
+#[derive(Debug, PartialEq)]
+pub enum ExportResult {
+    /// The name of the written document.
+    Saved(String),
+    Cancelled,
+    /// The raw error.
+    Failed(String),
+}
+
+/// One export at a time: the pending file is shared, so it is claimed from before it is written
+/// until the result has been taken.
+#[cfg(any(target_os = "android", test))]
+#[derive(Default)]
+pub struct ExportSlot {
+    busy: bool,
+    result: Option<ExportResult>,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl ExportSlot {
+    pub const fn new() -> Self {
+        Self {
+            busy: false,
+            result: None,
+        }
+    }
+    /// False while an earlier export is open, copying or not yet shown.
+    pub fn begin(&mut self) -> bool {
+        !std::mem::replace(&mut self.busy, true)
+    }
+    /// The export could not be started.
+    pub fn abort(&mut self) {
+        self.busy = false;
+    }
+    /// Also claims the slot: after a process restart there was no `begin`.
+    pub fn finish(&mut self, result: ExportResult) {
+        self.busy = true;
+        self.result = Some(result);
+    }
+    pub fn take(&mut self) -> Option<ExportResult> {
+        let result = self.result.take();
+        if result.is_some() {
+            self.busy = false;
+        }
+        result
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+impl ExportResult {
+    /// `status` as MainActivity reports it: 0 saved, 1 cancelled, anything else failed.
+    pub fn from_status(status: i32, detail: String) -> Self {
+        match status {
+            0 => Self::Saved(detail),
+            1 => Self::Cancelled,
+            _ => Self::Failed(detail),
+        }
+    }
+}
 
 /// The activity left the screen (`Stopped`; not a mere pause) or came back.
 #[cfg(target_os = "android")]
@@ -84,7 +149,7 @@ mod android {
     use std::cell::RefCell;
     use std::ffi::{c_char, c_int, c_void, CString};
     use std::path::PathBuf;
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
 
     static JVM: OnceLock<jni::JavaVM> = OnceLock::new();
     static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -162,6 +227,98 @@ mod android {
         let text = std::fs::read_to_string(&file).ok()?;
         let _ = std::fs::remove_file(&file);
         Some(text)
+    }
+
+    /// Filled by MainActivity on its own thread, read by the UI timer. Process wide, so a result that
+    /// reaches a restarted process before its window exists is kept too.
+    static EXPORT: Mutex<super::ExportSlot> = Mutex::new(super::ExportSlot::new());
+    /// MainActivity copies this file into the document the user picks.
+    const EXPORT_FILE: &str = "export-pending.csv";
+
+    fn export_slot() -> std::sync::MutexGuard<'static, super::ExportSlot> {
+        EXPORT.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Calls a static MainActivity method that returns a boolean, or nothing (`()V` gives true).
+    fn call_activity(method: &str, name: Option<&str>) -> Result<bool, String> {
+        let env = JVM
+            .get()
+            .ok_or("no Java VM")?
+            .attach_current_thread_permanently()
+            .map_err(|e| e.to_string())?;
+        let class = jni::objects::JClass::from(
+            ACTIVITY_CLASS
+                .get()
+                .ok_or("no activity class")?
+                .as_obj()
+                .into_inner(),
+        );
+        let value = match name {
+            Some(name) => {
+                let name = env.new_string(name).map_err(|e| e.to_string())?;
+                let name = env.auto_local(name);
+                env.call_static_method(
+                    class,
+                    method,
+                    "(Ljava/lang/String;)Z",
+                    &[name.as_obj().into()],
+                )
+            }
+            None => env.call_static_method(class, method, "()Z", &[]),
+        };
+        if env.exception_check().unwrap_or(true) {
+            let _ = env.exception_clear();
+            return Err(format!("{method} threw"));
+        }
+        value.and_then(|value| value.z()).map_err(|e| e.to_string())
+    }
+
+    /// Writes the text to app-private storage and opens the system "create document" picker; the
+    /// outcome arrives through `take_export_result`. No storage permission is involved.
+    /// `Ok(false)`: an earlier export is still under way and nothing was touched.
+    pub fn start_export(name: &str, text: &str) -> Result<bool, String> {
+        if !export_slot().begin() {
+            return Ok(false);
+        }
+        let started = open_picker(name, text);
+        if !matches!(started, Ok(true)) {
+            export_slot().abort();
+        }
+        started
+    }
+
+    fn open_picker(name: &str, text: &str) -> Result<bool, String> {
+        let dir = data_dir().ok_or("no app data directory")?;
+        // Java also knows about a copy started before this process had any state.
+        if !call_activity("reserveExport", None)? {
+            return Ok(false);
+        }
+        let opened = std::fs::write(dir.join(EXPORT_FILE), text)
+            .map_err(|e| e.to_string())
+            .and_then(|()| match call_activity("exportCsv", Some(name))? {
+                true => Ok(true),
+                false => Err("the file picker could not be opened".into()),
+            });
+        if opened.is_err() {
+            let _ = call_activity("releaseExport", None);
+        }
+        opened
+    }
+
+    pub fn take_export_result() -> Option<super::ExportResult> {
+        export_slot().take()
+    }
+
+    /// `MainActivity.nativeExportDone`.
+    #[no_mangle]
+    pub extern "system" fn Java_com_irms_app_nativeapp_MainActivity_nativeExportDone(
+        env: jni::JNIEnv,
+        _class: jni::objects::JClass,
+        status: jni::sys::jint,
+        detail: jni::objects::JString,
+    ) {
+        let detail = env.get_string(detail).map(String::from).unwrap_or_default();
+        export_slot().finish(super::ExportResult::from_status(status, detail));
     }
 
     pub fn attach_current_thread() {

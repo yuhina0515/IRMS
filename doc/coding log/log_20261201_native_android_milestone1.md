@@ -26,11 +26,27 @@ Detail: `doc/plans/2026-12-01-native-android-milestone1.md`. Draft PR #42, branc
 ## Not verified
 Real BLE (connect, OFF, disconnect), arm64 runtime, Android 8-11 and 13, desktop window,
 `test-installer.ps1`, save-pending hint, range-measurement cancel, HOME during wizard capture.
-A stop that lands before the connect task starts could still let that connection proceed.
+(The stop-before-connect-task race listed here earlier is fixed, see below.)
 
 ## Disabled on Android
-Self-update, CSV export, firmware install, live share, voice, Tauri import, landscape.
+Self-update, firmware install, live share, voice, Tauri import, landscape.
 
 ## Open decisions
-Final application id and release signing; Slint licence for mobile; foreground service;
-CSV export by 12-10.
+Final application id and release signing; Slint licence for mobile; foreground service.
+
+## Follow-up: connect race, CSV export, bench checklist (uncommitted)
+- Connect attempts (manual and auto-reconnect) are reserved when requested, so a later stop or
+  cancel retires them (`ble_reserve_connect` in `IRMS_Core`).
+- CSV export through `ACTION_CREATE_DOCUMENT`, one at a time; refused while a session, connection or
+  measurement is under way. An idle link still drops when the picker opens (stop notice says so).
+- Phone bench checklist: `doc/plans/2026-12-01-native-android-phone-bench-checklist.md`.
+- Independent QA ran on the export/race change and found: double-tap stacked two pickers on one
+  pending file (reproduced, 0-byte file); the pending file could be truncated during the copy; the
+  checklist's LED checks would pass without the stop (rep completion turns the LED off), and `$adb`
+  was undefined in its second window; `save_csv_path` unused on Android. All fixed; QA has not
+  re-checked the fixes.
+- Verification (engineering worker): fmt, clippy clean; Core 237 passed (6 ignored), Native 99
+  passed (1 ignored); desktop build and `build-apk.ps1` succeeded. Emulator: double tap opens one
+  picker and saves a full file; HOME then relaunch reports cancel and a new export opens. Export of a
+  simulator session was byte-identical to the desktop export (before the guard change).
+- Not verified: physical phone, real BLE, cloud document providers.

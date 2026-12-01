@@ -705,21 +705,19 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 return;
             };
             let s = sim.borrow();
+            // The Android picker takes the app off the screen, which ends a session and releases
+            // the device: refuse while anything would be cut off.
+            if cfg!(target_os = "android") && export_would_interrupt(&ui, &s) {
+                ui.global::<App>()
+                    .set_export_notice(EXPORT_BUSY_NOTICE.into());
+                return;
+            }
             let notice = match s.store.sessions() {
                 Ok(rows) => match rows.iter().find(|x| Some(x.id) == target.id.parse().ok()) {
                     None => "找不到這場療程".to_string(),
                     Some(session) => match s.store.export_csv(session) {
                         Err(e) => format!("匯出失敗:{}", error_text::report(Op::Export, &e)),
-                        Ok((name, text)) => match platform::save_csv_path(&name) {
-                            None => String::new(),
-                            Some(path) => match std::fs::write(&path, text) {
-                                Ok(()) => format!("已匯出:{}", path.display()),
-                                Err(e) => format!(
-                                    "匯出失敗:{}",
-                                    error_text::report(Op::Export, &e.to_string())
-                                ),
-                            },
-                        },
+                        Ok((name, text)) => save_export(&name, text),
                     },
                 },
                 Err(e) => format!(
@@ -894,18 +892,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 } else if app.get_conn() == 0 {
                     app.set_conn(1);
                     real.borrow_mut().connect_error.clear();
-                    host.rt.spawn(async move {
-                        if let Err(message) = platform::bluetooth_ready() {
-                            h.emit_json("native:connect-failed", json!(message));
-                            return;
-                        }
-                        if let Err(message) = ble::ble_connect(&h, &h.state).await {
-                            // A cancelled attempt (the wearer pressed "取消連線") is not an error.
-                            if !message.contains(irms_core::ble_lifecycle::CANCELLED) {
-                                h.emit_json("native:connect-failed", json!(message));
-                            }
-                        }
-                    });
+                    spawn_connect(&h);
                 } else if app.get_conn() == 1 {
                     // Cancel an attempt that is still waiting: a Windows BLE step can hang for good, and
                     // without this the window stays on "連線中" with a dead button.
@@ -1097,6 +1084,24 @@ pub fn run() -> Result<(), slint::PlatformError> {
         Duration::from_millis((1000.0 / HZ) as u64),
         move || {
             let Some(ui) = ui_w.upgrade() else { return };
+            #[cfg(target_os = "android")]
+            if let Some(result) = platform::take_export_result() {
+                let text = export_result_text(&result);
+                let app = ui.global::<App>();
+                // Without an open record (the app was restarted behind the picker) the top banner
+                // is the only place that shows it. A stop warning already there stays.
+                if app.get_view() != 2 || app.get_review() < 0 {
+                    let warning = ui.get_stop_notice();
+                    let banner = if warning.is_empty() {
+                        text.clone()
+                    } else {
+                        format!("{warning}
+{text}")
+                    };
+                    ui.set_stop_notice(banner.into());
+                }
+                app.set_export_notice(text.into());
+            }
             let minimized = ui.window().is_minimized();
             if was_minimized && !minimized {
                 restore_nudges = 6;
@@ -2114,6 +2119,78 @@ fn set_history_rows(ui: &MainWindow, sessions: &VecModel<SessionRow>, rows: Vec<
 /// Whether a session may start right now (nothing else owns the device, a calibration is in force).
 const OTA_BUSY_NOTICE: &str = "韌體更新進行中:要停止請到「設定 → 軟體與韌體」按中止";
 
+/// One manual connection attempt. It is reserved here, on the caller's thread, so that a cancel or an
+/// Android stop that comes before the task has started still cancels it.
+fn spawn_connect(host: &NativeHost) -> tokio::task::JoinHandle<()> {
+    let h = host.clone();
+    let reserved = ble::ble_reserve_connect(&h.state);
+    host.rt.spawn(async move {
+        if let Err(message) = platform::bluetooth_ready() {
+            h.emit_json("native:connect-failed", json!(message));
+            return;
+        }
+        if let Err(message) = ble::ble_connect_reserved(&h, &h.state, reserved).await {
+            // A cancelled attempt (the wearer pressed "取消連線") is not an error.
+            if !message.contains(irms_core::ble_lifecycle::CANCELLED) {
+                h.emit_json("native:connect-failed", json!(message));
+            }
+        }
+    })
+}
+
+/// Writes an export where the user chooses and returns what to show; empty when cancelled.
+#[cfg(not(target_os = "android"))]
+fn save_export(name: &str, text: String) -> String {
+    match platform::save_csv_path(name) {
+        None => String::new(),
+        Some(path) => match std::fs::write(&path, text) {
+            Ok(()) => format!("已匯出:{}", path.display()),
+            Err(e) => format!(
+                "匯出失敗:{}",
+                error_text::report(Op::Export, &e.to_string())
+            ),
+        },
+    }
+}
+
+/// Opens the document picker; the outcome is shown when `take_export_result` delivers it.
+#[cfg(target_os = "android")]
+fn save_export(name: &str, text: String) -> String {
+    match platform::start_export(name, &text) {
+        Ok(true) => String::new(),
+        Ok(false) => "上一次匯出還沒完成,請先在檔案畫面儲存或取消。".into(),
+        Err(e) => format!("匯出失敗:{}", error_text::report(Op::Export, &e)),
+    }
+}
+
+const EXPORT_BUSY_NOTICE: &str =
+    "現在不能匯出:療程、連線、量測或收尾還在進行。請結束後再按「匯出 CSV」。";
+
+/// Whether leaving the screen now would cut something off (see `interrupt_for_stop`). An idle link is
+/// not counted: it is released as on any other stop, and the stop notice says so.
+fn export_would_interrupt(ui: &MainWindow, s: &Sim) -> bool {
+    let app = ui.global::<App>();
+    s.store.active()
+        || s.closing
+        || s.disconnecting
+        || s.wearing.is_some()
+        || app.get_conn() == 1
+        || app.get_wizard_open()
+        || app.get_range_step() == range_ui::STEP_LIMIT
+}
+
+#[cfg(any(target_os = "android", test))]
+fn export_result_text(result: &platform::ExportResult) -> String {
+    match result {
+        platform::ExportResult::Saved(name) => format!("已匯出:{name}"),
+        platform::ExportResult::Cancelled => "已取消匯出,沒有寫入檔案。".into(),
+        platform::ExportResult::Failed(raw) => format!(
+            "匯出失敗:{}。目標檔案可能不完整,請刪除後重新匯出。",
+            error_text::report(Op::Export, raw)
+        ),
+    }
+}
+
 /// Link-loss recovery, like the Tauri app's attemptReconnect: after an unexpected disconnect the app tries
 /// again by itself. Each attempt is a full connect (scan, connect, subscribe) that already retries inside.
 const RECONNECT_ATTEMPTS: u32 = 3;
@@ -2149,12 +2226,21 @@ fn start_auto_reconnect_with(host: &NativeHost, attempts: u32, gap: Duration) {
     let h = host.clone();
     // This loop owns the epoch until a manual action bumps it.
     let epoch = h.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+    // Reserved before the task starts, like a manual attempt.
+    let mut reserved = ble::ble_reserve_connect(&h.state);
     host.rt.spawn(async move {
         let current = || h.epoch.load(Ordering::SeqCst) == epoch;
         let mut last_error = String::new();
         for attempt in 1..=attempts {
             if !current() {
                 return;
+            }
+            if attempt > 1 {
+                // Fails when a disconnect or a newer connect came in during the gap.
+                match ble::ble_reserve_connect_after(&h.state, reserved) {
+                    Some(next) => reserved = next,
+                    None => return,
+                }
             }
             h.emit_json(
                 "native:reconnecting",
@@ -2164,7 +2250,7 @@ fn start_auto_reconnect_with(host: &NativeHost, attempts: u32, gap: Duration) {
                 h.emit_json("native:connect-failed", json!(message));
                 return;
             }
-            match ble::ble_connect(&h, &h.state).await {
+            match ble::ble_connect_reserved(&h, &h.state, reserved).await {
                 // The connection event updates the window.
                 Ok(_) => return,
                 Err(message) => {
@@ -2988,6 +3074,14 @@ mod tests {
         );
         app.set_conn(2);
         assert!(stop_notice(&stopped, Some(false)).contains("無法確認"));
+        // Export opens another screen on Android: allowed with an idle link, refused while busy.
+        assert!(!export_would_interrupt(&ui, &s));
+        app.set_conn(1);
+        assert!(export_would_interrupt(&ui, &s));
+        app.set_conn(2);
+        start_session(&ui, &mut s, false);
+        assert!(s.store.active() && export_would_interrupt(&ui, &s));
+        assert!(finish_session(&ui, &mut s, &sessions));
         action_ui::exercise_crud_and_confirmation_flow(&ui);
         range_ui::exercise_flow(&ui);
         share_ui::exercise_viewer_refresh(&ui);
@@ -3117,6 +3211,70 @@ mod tests {
             false,
             away.covers(during)
         ));
+    }
+
+    #[test]
+    fn every_export_outcome_has_a_visible_message() {
+        use platform::ExportResult;
+        let saved = ExportResult::from_status(0, "irms.csv".into());
+        assert_eq!(export_result_text(&saved), "已匯出:irms.csv");
+        let cancelled = ExportResult::from_status(1, String::new());
+        assert!(export_result_text(&cancelled).contains("已取消"));
+        let failed = ExportResult::from_status(2, "java.io.IOException: boom".into());
+        let text = export_result_text(&failed);
+        assert!(text.starts_with("匯出失敗:") && text.contains("E-CSV00"));
+        assert!(!text.contains("java"));
+    }
+
+    #[test]
+    fn a_second_export_is_refused_until_the_first_result_is_taken() {
+        use platform::{ExportResult, ExportSlot};
+        let mut slot = ExportSlot::new();
+        assert!(slot.begin());
+        assert!(!slot.begin(), "picker open");
+        assert_eq!(slot.take(), None);
+        assert!(!slot.begin(), "still copying");
+        slot.finish(ExportResult::Cancelled);
+        assert!(!slot.begin(), "result not shown yet");
+        assert_eq!(slot.take(), Some(ExportResult::Cancelled));
+        assert!(slot.begin());
+        slot.abort();
+        assert!(slot.begin(), "a failed start frees it");
+        // A result delivered to a restarted process, which never called begin.
+        let mut restarted = ExportSlot::new();
+        restarted.finish(ExportResult::Cancelled);
+        assert!(!restarted.begin());
+    }
+
+    /// Android stop (or "取消連線") right after the connect request, before its task has run. The
+    /// current-thread runtime starts the task only after the disconnect has retired it, so no
+    /// Bluetooth work happens.
+    #[test]
+    fn a_stop_before_the_connect_task_starts_cancels_the_attempt() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let host = NativeHost {
+            tx,
+            state: Arc::new(BleState::default()),
+            rt: rt.handle().clone(),
+            telemetry: Arc::new(irms_core::telemetry::TelemetryState::default()),
+            epoch: Arc::new(AtomicU64::new(0)),
+        };
+        let attempt = spawn_connect(&host);
+        rt.block_on(async {
+            // What `release_device` runs when there is no link yet.
+            ble::ble_disconnect(&host, &host.state).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), attempt)
+                .await
+                .expect("the cancelled attempt went on to use Bluetooth")
+                .unwrap();
+        });
+        let events: Vec<String> = rx.try_iter().map(|(_, event, _)| event).collect();
+        // Only the disconnect's own state reset: no connection and no failure.
+        assert_eq!(events, vec!["ble:connection"]);
     }
 
     /// Needs a machine where Bluetooth cannot connect (radio off, no adapter, or no IRMS device nearby): every

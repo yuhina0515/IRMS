@@ -4,21 +4,32 @@ import android.Manifest;
 import android.app.NativeActivity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
+import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.view.WindowManager;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Host of the native (Rust + Slint) program: permissions and the few things only Java can do. */
 public class MainActivity extends NativeActivity {
@@ -29,6 +40,101 @@ public class MainActivity extends NativeActivity {
     }
 
     private static volatile WeakReference<MainActivity> current = new WeakReference<>(null);
+
+    private static final int EXPORT_REQUEST = 2001;
+    /** Written by the native code before it asks for a document (src/platform.rs). */
+    private static final String EXPORT_FILE = "export-pending.csv";
+    private static final int EXPORT_SAVED = 0;
+    private static final int EXPORT_CANCELLED = 1;
+    private static final int EXPORT_FAILED = 2;
+
+    private static native void nativeExportDone(int status, String detail);
+
+    /** Held from before the pending file is written until it has been copied or given up. */
+    private static final AtomicBoolean exportBusy = new AtomicBoolean();
+
+    /** Called from native code before it writes the pending file; false while one is in use. */
+    public static boolean reserveExport() {
+        return exportBusy.compareAndSet(false, true);
+    }
+
+    /** Called from native code when the export could not be started. */
+    public static boolean releaseExport() {
+        exportBusy.set(false);
+        return true;
+    }
+
+    private static void finishExport(int status, String detail) {
+        releaseExport();
+        nativeExportDone(status, detail);
+    }
+
+    /** Called from native code: let the user pick where the pending CSV goes. */
+    public static boolean exportCsv(String name) {
+        MainActivity activity = current.get();
+        if (activity == null) return false;
+        activity.runOnUiThread(() -> activity.pickExportTarget(name));
+        return true;
+    }
+
+    private void pickExportTarget(String name) {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/csv")
+                .putExtra(Intent.EXTRA_TITLE, name);
+        try {
+            startActivityForResult(intent, EXPORT_REQUEST);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            finishExport(EXPORT_FAILED, e.toString());
+        }
+    }
+
+    /**
+     * The CSV waits in a file rather than in memory, so this also works when Android rebuilt the app
+     * while the picker was open. Copied off the UI thread: a document provider can be slow.
+     */
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request != EXPORT_REQUEST) {
+            super.onActivityResult(request, result, data);
+            return;
+        }
+        // Also after a process restart, where nothing reserved it.
+        exportBusy.set(true);
+        File source = new File(getFilesDir(), EXPORT_FILE);
+        Uri target = result == RESULT_OK && data != null ? data.getData() : null;
+        if (target == null) {
+            source.delete();
+            finishExport(EXPORT_CANCELLED, "");
+            return;
+        }
+        ContentResolver resolver = getApplicationContext().getContentResolver();
+        new Thread(() -> {
+            // The source opens first: without it the target is left untouched.
+            try (InputStream in = new FileInputStream(source);
+                    OutputStream out = resolver.openOutputStream(target, "wt")) {
+                if (out == null) throw new IOException("no output stream");
+                byte[] buffer = new byte[64 * 1024];
+                for (int n = in.read(buffer); n >= 0; n = in.read(buffer)) out.write(buffer, 0, n);
+            } catch (IOException | RuntimeException e) {
+                finishExport(EXPORT_FAILED, e.toString());
+                return;
+            }
+            String name = displayName(resolver, target);
+            source.delete();
+            finishExport(EXPORT_SAVED, name);
+        }).start();
+    }
+
+    private static String displayName(ContentResolver resolver, Uri target) {
+        try (Cursor cursor = resolver.query(
+                target, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) return cursor.getString(0);
+        } catch (RuntimeException ignored) {
+            // The file is written; only its name is unknown.
+        }
+        return "CSV 檔案";
+    }
 
     /**
      * Called from native code before every scan or connect: 0 ready, 1 nearby-devices permission
