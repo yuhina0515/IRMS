@@ -2,6 +2,8 @@
 use crate::{NativeHost, Receipt};
 use irms_core::ble;
 use irms_core::ble_lifecycle::CANCELLED;
+#[cfg(any(target_os = "android", test))]
+use irms_core::session_controller::Command;
 use irms_core::session_controller::{Cue, Effect};
 use serde_json::json;
 use std::future::Future;
@@ -30,6 +32,9 @@ async fn watched(
 enum Job {
     Command(u64, String),
     Disconnect(Option<u64>, bool),
+    /// Android stop and exit: LED and alarm off, disconnect, then answer the waiting caller.
+    #[cfg(any(target_os = "android", test))]
+    Release(Option<u64>, mpsc::SyncSender<Result<(), String>>),
 }
 enum Speech {
     Say(String),
@@ -71,6 +76,21 @@ async fn execute_job(job: Job, device: &impl Device, events: &Events, failures: 
         ));
     };
     match job {
+        #[cfg(any(target_os = "android", test))]
+        Job::Release(epoch, done) => {
+            let mut result = Ok(());
+            if let Some(epoch) = epoch {
+                // The alarm first: the caller may stop waiting between the two writes.
+                for command in [Command::Alarm(false), Command::Led(false)] {
+                    result = result.and(device.command(epoch, command.wire().into()).await);
+                }
+            }
+            // Disconnect also after a failed write. With a generation, only that connection: this job
+            // can outlive its caller and must not drop a newer link.
+            let disconnected = device.disconnect(epoch).await;
+            // The caller may have stopped waiting.
+            let _ = done.send(result.and(disconnected));
+        }
         Job::Command(epoch, text) => {
             let sent = watched(
                 device.command(epoch, text),
@@ -196,6 +216,31 @@ impl Outputs {
     pub fn saved(&self, reps: u32, voice_enabled: bool) {
         self.dispatch(vec![Effect::Speak(Cue::End(reps))], None, voice_enabled);
     }
+    /// Runs after the commands already queued and blocks the caller until the device confirmed LED
+    /// and alarm off and the disconnect, or `limit` passed. Used where the process may be frozen or
+    /// ended right after, so queueing alone is not enough.
+    #[cfg(target_os = "android")]
+    pub fn release(&self, epoch: Option<u64>, limit: Duration) -> Result<(), String> {
+        let Some(host) = &self.host else {
+            return Ok(());
+        };
+        let (done, wait) = mpsc::sync_channel(1);
+        let job = Job::Release(epoch, done);
+        if epoch.is_some() {
+            self.commands
+                .try_send(job)
+                .map_err(|_| "release not queued: device feedback queue is full".to_string())?;
+        } else {
+            // No link to address (still connecting, or nothing): cancel at once instead of behind
+            // the queue, where it could run late and hit a connection made afterwards.
+            let (host, events) = (host.clone(), self.events.clone());
+            host.rt.clone().spawn(async move {
+                execute_job(job, &host, &events, &mut 0).await;
+            });
+        }
+        wait.recv_timeout(limit)
+            .map_err(|_| "release timed out".to_string())?
+    }
     /// 結束前排在 OFF 指令之後，等待裝置收尾完成才讓 UI 關閉。
     pub fn disconnect(&self, epoch: Option<u64>, closing: bool) {
         let tx = self.commands.clone();
@@ -284,6 +329,40 @@ fn speech_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn release_switches_both_outputs_off_then_disconnects_and_reports_a_failure() {
+        #[derive(Default)]
+        struct Fake {
+            calls: std::sync::Mutex<Vec<String>>,
+        }
+        impl Device for Fake {
+            async fn command(&self, _epoch: u64, text: String) -> Result<(), String> {
+                let failed = text == "CMD:LED_OFF";
+                self.calls.lock().unwrap().push(text);
+                if failed {
+                    Err("write failed".into())
+                } else {
+                    Ok(())
+                }
+            }
+            async fn disconnect(&self, epoch: Option<u64>) -> Result<(), String> {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push(format!("disconnect {epoch:?}"));
+                Ok(())
+            }
+        }
+        let (tx, _rx) = mpsc::channel();
+        let (done, wait) = mpsc::sync_channel(1);
+        let fake = Fake::default();
+        execute_job(Job::Release(Some(7), done), &fake, &tx, &mut 0).await;
+        assert_eq!(
+            *fake.calls.lock().unwrap(),
+            vec!["CMD:ALARM_OFF", "CMD:LED_OFF", "disconnect Some(7)"]
+        );
+        assert!(wait.try_recv().unwrap().is_err());
+    }
     #[tokio::test]
     async fn queued_close_retries_retained_cleanup_after_command_and_disconnect_fail() {
         #[derive(Default)]

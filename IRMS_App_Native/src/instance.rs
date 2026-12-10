@@ -20,6 +20,7 @@ impl Drop for Guard {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Outcome {
     /// This process is the instance (or the check is not applicable).
     First(Option<Guard>),

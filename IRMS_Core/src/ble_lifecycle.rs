@@ -139,6 +139,29 @@ pub async fn establish_with_retry<C: Connector>(
     delay: Duration,
 ) -> Result<String, String> {
     let generation = coordinator.begin();
+    establish_reserved(
+        coordinator,
+        peripheral,
+        backend,
+        generation,
+        publish,
+        attempts,
+        delay,
+    )
+    .await
+}
+
+/// `establish_with_retry` for a generation the caller reserved with `Coordinator::begin` when the
+/// attempt was requested: a disconnect that lands before this future is first polled retires it.
+pub async fn establish_reserved<C: Connector>(
+    coordinator: &Coordinator,
+    peripheral: &Mutex<Option<C::Peripheral>>,
+    backend: &C,
+    generation: u64,
+    publish: impl FnOnce(u64, &C::Peripheral, &str) + Send,
+    attempts: u32,
+    delay: Duration,
+) -> Result<String, String> {
     // 序列化 OS 操作及舊嘗試清理；disconnect 不拿 attempts，以便立即失效所有權。
     let _attempt = coordinator.attempts.lock().await;
     coordinator.check(generation)?;
@@ -525,6 +548,32 @@ mod tests {
             .unwrap();
         assert!(cleaned < replacement);
         assert!(!events.iter().any(|event| event == "connected:1"));
+    }
+
+    #[tokio::test]
+    async fn attempt_disconnected_before_its_first_poll_does_no_native_work() {
+        let coordinator = Coordinator::default();
+        let slot = Mutex::new(None);
+        let events = Events::default();
+        let backend = Fake::new(1, None, &[], events.clone());
+        // Requested, then stopped before the task running it ever started.
+        let reserved = coordinator.begin();
+        disconnect(&coordinator, &slot, &*backend, |_| {})
+            .await
+            .unwrap();
+        let result = establish_reserved(
+            &coordinator,
+            &slot,
+            &*backend,
+            reserved,
+            |_, _, _| panic!("a cancelled attempt published"),
+            1,
+            Duration::ZERO,
+        )
+        .await;
+        assert_eq!(result.unwrap_err(), CANCELLED);
+        assert!(events.lock().unwrap().is_empty(), "no native work");
+        assert!(slot.lock().await.is_none());
     }
 
     #[tokio::test]

@@ -27,5 +27,9 @@ base64 = "0.22"
 # Installer signature check for the self-updater (app_update.rs), minisign as written by `tauri signer`.
 minisign-verify = "0.2"
 
+# reqwest's default verifier panics on Android without a Java-side init; see telemetry::client_builder.
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1"
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }

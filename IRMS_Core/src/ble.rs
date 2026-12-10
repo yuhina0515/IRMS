@@ -445,8 +445,30 @@ pub fn describe_connect_error(message: &str) -> String {
     }
 }
 
+/// Reserves a connection attempt at the moment it is asked for. Any later disconnect retires it, even
+/// one that runs before the task doing the connect has started.
+pub fn ble_reserve_connect(state: &BleState) -> u64 {
+    state.coordinator.begin()
+}
+
+/// Reserves the next try of a retry loop; `None` when a disconnect or a newer connect has happened
+/// since `previous` was reserved.
+pub fn ble_reserve_connect_after(state: &BleState, previous: u64) -> Option<u64> {
+    state.coordinator.begin_matching(Some(previous))
+}
+
 pub async fn ble_connect<H: BleHost>(app: &H, state: &BleState) -> Result<String, String> {
-    let result = connect(app, state).await;
+    let reserved = ble_reserve_connect(state);
+    ble_connect_reserved(app, state, reserved).await
+}
+
+/// `ble_connect` for an attempt reserved with `ble_reserve_connect`.
+pub async fn ble_connect_reserved<H: BleHost>(
+    app: &H,
+    state: &BleState,
+    reserved: u64,
+) -> Result<String, String> {
+    let result = connect(app, state, reserved).await;
     if let Err(message) = &result {
         // Telemetry keeps the raw message; the window gets the readable one.
         app.record("ble_error", json!({ "op": "connect", "message": message }));
@@ -454,15 +476,16 @@ pub async fn ble_connect<H: BleHost>(app: &H, state: &BleState) -> Result<String
     result.map_err(|message| describe_connect_error(&message))
 }
 
-async fn connect<H: BleHost>(app: &H, state: &BleState) -> Result<String, String> {
+async fn connect<H: BleHost>(app: &H, state: &BleState, reserved: u64) -> Result<String, String> {
     // A second connect while one is live would leave two listeners on two handles; retire the
     // old connection first so exactly one listener and one peripheral exist.
     // Everything after the OS-level connect must release it on failure; otherwise the device
     // stays connected at the OS level while we report failure, and the next scan cannot see it.
-    ble_lifecycle::establish_with_retry(
+    ble_lifecycle::establish_reserved(
         &state.coordinator,
         &state.peripheral,
         &NativeConnector,
+        reserved,
         |generation, peripheral, name| {
             app.record(
                 "connection",
