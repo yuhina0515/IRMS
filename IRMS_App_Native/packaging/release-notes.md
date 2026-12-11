@@ -1,8 +1,10 @@
-IRMS v1.3.0-beta.20 is the twentieth Windows x64 installer for the Rust/Slint native application.
+IRMS v1.3.0-beta.21 is the twenty-first Windows x64 installer for the Rust/Slint native application.
 
-Download `IRMS_1.3.0-beta.20_x64-setup.exe`. This current-user installer adds desktop and Start menu shortcuts and an uninstaller. Installed by hand it runs alongside the Tauri application; installed by the updater it replaces it. No WebView2 installation is required.
+Download `IRMS_1.3.0-beta.21_x64-setup.exe`. This current-user installer adds desktop and Start menu shortcuts and an uninstaller. Installed by hand it runs alongside the Tauri application; installed by the updater it replaces it. No WebView2 installation is required.
 
 The app starts in real device (Bluetooth) mode; an **IRMS Simulator Demo** Start menu entry (`--simulate`) starts the simulator. Calibration accuracy and feedback acceptance on a worn device remain incomplete; this release does not yet have feature parity with Tauri. Simulated readings are not real measurements.
+
+**New since beta.20** (one display fix; verified by a scripted window test with the simulator and by unit tests, not by hand-dragging on a real screen, at display scaling above 100% or on a device): when part of the window was off screen and the window was then moved back into view, that part could stay white until the window was resized. The whole window is now repainted after every move. Not covered: a display layout change that exposes the window without moving it.
 
 **New since beta.19** (no visible change on Windows is intended; verified by unit tests and the CI only, not in a real window or on a device): (1) The program was split into a library and a thin launcher so that the same code also builds for Android; an Android test build now exists as a separate pre-release and is not part of this installer or its updates. (2) A Bluetooth connection attempt can now be cancelled from the moment it is requested; before, a cancel pressed just as an attempt was starting could be missed, and an automatic reconnect could still run after you disconnected. This code is shared with the Windows app, so check connect, cancel and reconnect after updating.
 
